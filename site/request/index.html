@@ -16,7 +16,7 @@
 </head>
 <body>
 <main class="home">
-  <a class="back" href="../hub/">&larr; PEEN</a>
+  <a class="back" href="../hub/">&larr; PEEN<span class="xp" data-peen-xp></span></a>
   <section class="win" id="request">
     <div class="titlebar"><span>Request / submit</span></div>
     <div class="body">
@@ -98,6 +98,7 @@
       const r = await Samdw.rpc('submit_request', { p_category: cat, p_message: text, p_anonymous: $('reqAnon').checked, p_files: files });
       if (r && r.error) return msg('reqErr', r.error);
       $('reqForm').reset(); reqFiles = []; renderReqFiles(); show($('reqOk'), true);
+      Samdw.refreshXp();
     } catch { msg('reqErr', "Couldn't send that. Check your connection and try again."); }
     finally { $('reqBtn').disabled = false; $('reqBtn').textContent = 'Send to Sam'; }
   });

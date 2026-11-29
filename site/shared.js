@@ -188,6 +188,19 @@
     document.querySelectorAll('[data-peen-footer]').forEach((el) => { el.innerHTML = 'powered by PEEN-<em>IS</em>'; });
   });
 
+  // PEEN XP (migration 019): any element with data-peen-xp shows "xp: N"
+  // once signed in, and stays empty otherwise. refreshXp() re-reads it
+  // (after a game, a submission). The total is worked out in the database.
+  async function refreshXp() {
+    const els = document.querySelectorAll('[data-peen-xp]');
+    if (!els.length) return null;
+    let xp = null;
+    try { if (await session()) xp = await rpc('my_xp'); } catch { /* offline or not migrated yet */ }
+    els.forEach((el) => { el.textContent = xp == null ? '' : `xp: ${Number(xp).toLocaleString()}`; });
+    return xp;
+  }
+  document.addEventListener('DOMContentLoaded', () => { refreshXp(); });
+
   window.Samdw = {
     root,
     config,
@@ -201,5 +214,6 @@
     signOut,
     rpc,
     upload,
+    refreshXp,
   };
 })();

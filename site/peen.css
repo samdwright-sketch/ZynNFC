@@ -94,6 +94,8 @@
   .avatar svg { width: 22px; height: 22px; }
   .me { display: flex; align-items: center; gap: 10px; }
   .me .nm { font: 400 14px/1.2 var(--pixel); letter-spacing: .04em; }
+  .me .xp, .back .xp { font: 400 11px/1.2 var(--pixel); letter-spacing: .08em; opacity: .7; font-variant-numeric: tabular-nums; }
+  .back .xp:not(:empty) { margin-left: 10px; }
   .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   .field + .field, .row2 + .field, .field + .row2 { margin-top: 12px; }
   .icons { display: grid; grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); gap: 6px; margin-top: 6px;

@@ -703,6 +703,7 @@
       try {
         const r = await LB.rpc('submit_my_score', { p_score: score, p_game: GAME_ID });
         line.textContent = r.error ? '' : (r.new_best ? `New personal best! #${r.rank} of ${r.total}` : `You're #${r.rank} of ${r.total}`);
+        window.Samdw?.refreshXp?.(); // games and bests earn PEEN XP
       } catch {
         line.textContent = 'Offline: score not saved'; line.style.color = 'var(--muted)';
       }

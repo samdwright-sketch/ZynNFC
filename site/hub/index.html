@@ -67,7 +67,7 @@
     <div class="titlebar"><span>You</span></div>
     <div class="body">
       <div class="who" style="padding:0">
-        <span class="me"><span class="avatar" id="myIcon"></span><span class="nm" id="myName">you</span></span>
+        <span class="me"><span class="avatar" id="myIcon"></span><span class="nm" id="myName">you</span><span class="xp" data-peen-xp></span></span>
         <button class="link" id="editBtn" type="button">Edit profile</button>
       </div>
       <form id="profileForm" class="hidden" style="margin-top:14px">
@@ -234,6 +234,7 @@
     if (nextUrl) return location.replace(nextUrl);
     $('myIcon').innerHTML = svgFor(me.avatar);
     $('myName').textContent = me.name;
+    Samdw.refreshXp();
     screen('home');
   }
 
