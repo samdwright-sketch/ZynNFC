@@ -446,22 +446,35 @@ window.BBMap = (function () {
     </svg>`;
   }
 
-  // Zamonia in the world: a rough sketch after Moers' own world map.
+  // Zamonia in the world. Real coastlines (Natural Earth, world-land.js) with
+  // Moers' lost continents placed in the ocean gaps where his sketch "Zamonia
+  // in relation to the world" puts them. Equirectangular, lon -180..180,
+  // lat 84..-60 onto 1000 x 400.
   function world() {
     seed = 23;
-    const shapes = { 'Zamonia': [330, 235, 95, 50], 'North America': [170, 150, 120, 90], 'South America': [260, 400, 70, 110], 'Eurasia': [750, 150, 225, 95],
-      'Africa': [545, 320, 82, 100], 'Australia': [900, 430, 70, 45], 'Greenland': [300, 40, 80, 26], 'Lesser Trollia': [430, 85, 40, 34],
-      'Greater Trollia': [480, 115, 30, 52], 'Murkia': [400, 330, 60, 40], 'Cataclysmia': [470, 450, 110, 70], 'Uria': [70, 380, 60, 90],
-      'Pernia': [90, 520, 70, 34], 'Yhôll': [740, 420, 100, 90], 'Zomeia': [620, 470, 34, 50], 'Fridgia': [900, 50, 100, 30],
-      'Unland': [900, 560, 90, 40], 'Antarchæa': [500, 570, 260, 26] };
+    const X = (lon) => (lon + 180) / 360 * 1000, Y = (lat) => (84 - lat) / 144 * 400;
+    const LOST = [ // name, lon, lat, rx, ry (px), label dy
+      ['Zamonia', -42, 36, 52, 26, 0, true], ['Lesser Trollia', -27, 55, 15, 10, -16], ['Greater Trollia', -6, 68, 17, 10, -16],
+      ['Murkia', -30, 18, 25, 15, 0], ['Cataclysmia', -15, -32, 40, 26, 0], ['Uria', -125, 5, 44, 34, 0],
+      ['Pernia', -120, -45, 50, 16, 0], ['Yhôll', 80, -20, 42, 32, 0], ['Zomeia', 50, -42, 22, 16, 0],
+      ['Unland', 150, -52, 30, 11, 0], ['Fridgia', 120, 82.5, 70, 5, 16]];
     let s = '';
-    window.BB.WORLD.forEach((c) => { const [x, y, rx, ry] = shapes[c.name];
-      s += `<path d="${blob(x, y, rx, ry, .22, 16)}" fill="${c.home ? '#f2d48b' : c.lost ? '#e9dcc0' : '#d8e6c4'}" stroke="${INK}" stroke-width="${c.home ? 3 : 1.6}" ${c.lost && !c.home ? 'stroke-dasharray="6 4"' : ''}/>
-        <text x="${x}" y="${y + 6}" text-anchor="middle" class="lbl" font-size="${c.home ? 26 : 17}" ${c.lost ? 'font-style="italic"' : ''}>${c.name}</text>`; });
-    return `<svg viewBox="0 0 1000 620" class="map" role="img" aria-label="Zamonia in relation to the world">
-      <rect width="1000" height="620" fill="#9fc9d8"/>${s}
-      <g transform="translate(414,214)"><circle r="7" fill="#c2304f" stroke="${INK}" stroke-width="1.5"/><text x="12" y="-6" class="lbl" font-size="16">Atlantis</text></g>
-      <g transform="translate(20,590)"><rect width="16" height="12" fill="#e9dcc0" stroke="${INK}" stroke-dasharray="4 3"/><text x="24" y="11" class="lbl" font-size="15">dashed = lost continents (sank, or never existed)</text></g>
+    LOST.forEach(([n, lon, lat, rx, ry, dy, home]) => {
+      const x = X(lon), y = Y(lat);
+      s += `<path d="${blob(x, y, rx, ry, .2, 14)}" fill="${home ? '#f2d48b' : '#efe2c4'}" stroke="${INK}" stroke-width="${home ? 2.4 : 1.3}" ${home ? '' : 'stroke-dasharray="4 3"'}/>
+        <text x="${f(x)}" y="${f(y + 5 + dy)}" text-anchor="middle" class="lbl" font-size="${home ? 19 : 12}" font-style="italic">${n}</text>`; });
+    const real = [['North America', -100, 45], ['South America', -60, -15], ['Europe', 15, 52], ['Africa', 20, 5], ['Asia', 95, 50], ['Australia', 134, -25], ['Greenland', -41, 73]];
+    const reals = real.map(([n, lon, lat]) => `<text x="${f(X(lon))}" y="${f(Y(lat))}" text-anchor="middle" class="lbl reallbl" font-size="14">${n}</text>`).join('');
+    const at = [X(-26), Y(41)];
+    return `<svg viewBox="0 0 1000 430" class="map" role="img" aria-label="Zamonia in relation to the world">
+      <rect width="1000" height="430" fill="#9fc9d8"/>
+      <path d="${window.BB_WORLD_LAND || ''}" fill="#d6e3c2" stroke="${INK}" stroke-width=".8" stroke-linejoin="round"/>
+      ${reals}
+      <path d="M0,392 C200,384 400,398 600,388 C800,380 900,394 1000,388 L1000,400 L0,400Z" fill="#efe2c4" stroke="${INK}" stroke-width="1.2" stroke-dasharray="4 3"/>
+      <text x="500" y="397" text-anchor="middle" class="lbl" font-size="11" font-style="italic">Antarchæa</text>
+      ${s}
+      <g transform="translate(${f(at[0])},${f(at[1])})"><circle r="4.5" fill="#c2304f" stroke="${INK}" stroke-width="1.2"/><text x="7" y="-5" class="lbl" font-size="12">Atlantis</text></g>
+      <g transform="translate(14,410)"><rect width="14" height="10" fill="#efe2c4" stroke="${INK}" stroke-dasharray="3 2"/><text x="20" y="9" class="lbl" font-size="13">dashed = Moers' lost continents, sunk long ago &middot; coastlines: Natural Earth</text></g>
     </svg>`;
   }
 
