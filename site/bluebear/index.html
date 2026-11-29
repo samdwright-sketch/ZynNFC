@@ -115,6 +115,7 @@
   .pindex h4 { margin: 12px 0 4px; font: 400 19px/1 var(--hand); color: var(--red); }
   .pindex button { font: 16px/1.2 var(--fell); margin: 3px 4px 3px 0; padding: 6px 9px; border: 1.5px solid var(--ink); border-radius: 14px; background: #fff8e6; cursor: pointer; color: var(--ink); }
   .map .compasslbl { fill: rgba(43, 34, 51, .45); letter-spacing: .2em; text-transform: uppercase; }
+  .showall { margin: 0 0 10px; font-size: 16px; }
   .resources ul { margin: 8px 0 0; padding-left: 20px; } .resources li { margin: 6px 0; }
   .pop .book { font-style: italic; color: var(--muted); font-size: 14px; }
   .pop { position: fixed; left: 50%; bottom: calc(14px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); width: min(560px, calc(100% - 24px));
@@ -203,6 +204,7 @@
         <h2>Glossary</h2>
         <p class="credit-line">Terms from Walter Moers' Zamonia, explained (spoiler-aware).</p>
         <input class="search" type="search" placeholder="Search words&hellip;" data-search="glossary" aria-label="Search glossary">
+        <button class="btn alt showall" data-showall aria-pressed="false">Show all (spoilers!)</button>
         <dl id="glossaryList"></dl>
       </div>
     </section>
@@ -214,6 +216,7 @@
         <h2>Encyclopedia</h2>
         <p class="credit-line">After <i>The Encyclopedia of Marvels, Life Forms and Other Phenomena of Zamonia and its Environs</i> by Prof. Abdullah Nightingale, which is to say, by Walter Moers.</p>
         <input class="search" type="search" placeholder="Search creatures, people&hellip;" data-search="encyclopedia" aria-label="Search encyclopedia">
+        <button class="btn alt showall" data-showall aria-pressed="false">Show all (spoilers!)</button>
         <div id="encyclopediaList"></div>
       </div>
     </section>
@@ -313,13 +316,22 @@
   });
 
   // ---------- lists ----------
+  // "Show all" lifts every spoiler in the glossary and encyclopedia for this visit.
+  let showAll = false;
+  const seen = () => (showAll ? 99 : progress);
+  document.querySelectorAll('[data-showall]').forEach((btn) => btn.addEventListener('click', () => {
+    showAll = !showAll;
+    document.querySelectorAll('[data-showall]').forEach((x) => { x.textContent = showAll ? 'Hide spoilers again' : 'Show all (spoilers!)'; x.setAttribute('aria-pressed', showAll); });
+    renderEncyclopedia(document.querySelector('[data-search=encyclopedia]').value);
+    renderGlossary(document.querySelector('[data-search=glossary]').value);
+  }));
   function laterHtml(later) {
-    return (later || []).map((x) => x.life <= progress ? `<p>${esc(x.text)}</p>` : spoiler(`<p>${esc(x.text)}</p>`, x.life)).join('');
+    return (later || []).map((x) => x.life <= seen() ? `<p>${esc(x.text)}</p>` : spoiler(`<p>${esc(x.text)}</p>`, x.life)).join('');
   }
   function renderEncyclopedia(q = '') {
     q = q.trim().toLowerCase();
-    $('#encyclopediaList').innerHTML = ENCYCLOPEDIA.filter((e) => !q || (e.life <= progress && (e.name + ' ' + e.kind + ' ' + e.text).toLowerCase().includes(q))).map((e) => {
-      if (e.life > progress) {
+    $('#encyclopediaList').innerHTML = ENCYCLOPEDIA.filter((e) => !q || (e.life <= seen() && (e.name + ' ' + e.kind + ' ' + e.text).toLowerCase().includes(q))).map((e) => {
+      if (e.life > seen()) {
         return `<article class="entry locked-entry" id="e-${e.id}"><h3>Unknown creature <span class="tag">life ${lifeName(e.life)}</span></h3>
           ${spoiler(`<h3>${esc(e.name)}</h3><div class="kind">${esc(e.kind)}</div><p>${esc(e.text)}</p>${laterHtml(e.later)}`, e.life)}</article>`;
       }
@@ -329,8 +341,8 @@
   }
   function renderGlossary(q = '') {
     q = q.trim().toLowerCase();
-    const rows = GLOSSARY.slice().sort((a, b) => a.term.localeCompare(b.term)).filter((g) => !q || (g.life <= progress && (g.term + ' ' + g.def).toLowerCase().includes(q)));
-    $('#glossaryList').innerHTML = rows.map((g) => g.life > progress
+    const rows = GLOSSARY.slice().sort((a, b) => a.term.localeCompare(b.term)).filter((g) => !q || (g.life <= seen() && (g.term + ' ' + g.def).toLowerCase().includes(q)));
+    $('#glossaryList').innerHTML = rows.map((g) => g.life > seen()
       ? `<dt id="g-${esc(g.term)}">??? <span class="tag">life ${lifeName(g.life)}</span></dt><dd>${spoiler(`<b>${esc(g.term)}</b>: ${esc(g.def)}${laterHtml(g.later)}`, g.life)}</dd>`
       : `<dt id="g-${esc(g.term)}">${esc(g.term)}</dt><dd>${esc(g.def)}${laterHtml(g.later)}</dd>`).join('') || '<p class="small">No such word in Zamonia (that you’ve reached).</p>';
   }
