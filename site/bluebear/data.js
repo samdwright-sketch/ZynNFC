@@ -145,24 +145,59 @@ window.BB = (function () {
     { term: 'Domesticated darkness', life: 13, def: 'Nightingale’s tame black cloud. Good for travel; also good for disposing of an element.' },
   ];
 
-  // Map places. x,y are on the 1000 x 1300 map drawn in map.js.
+  // Map places. x,y on the 1400 x 1000 map drawn in map.js. Positions are
+  // approximate, following the regions the Zamonia wiki gives and the layout
+  // of Moers' own maps (his "Charta Zamonia" and "Zamonia in relation to the
+  // world"). No chapter numbers here: the map is spoiler-light by design.
+  // `book` credits the Moers novel a place comes from; `link` opens an entry.
+  const BB = 'The 13½ Lives of Captain Bluebear';
   const PLACES = [
-    { id: 'malmstrom', name: 'The Malmstrom', life: 1, x: 500, y: 150, link: 'g:Malmstrom', text: 'The whirlpool every sailor avoids. Life 1 starts here.' },
-    { id: 'minis', name: 'Minipirate waters', life: 1, x: 330, y: 255, link: 'e:minipirates', text: 'Where a very small crew fished out a bear in a walnut.' },
-    { id: 'hobgoblin', name: 'Hobgoblin Island', life: 2, x: 145, y: 420, link: 'e:hobgoblins', text: 'Dark woods, and an audience that eats feelings.' },
-    { id: 'molochsea', name: 'The Moloch’s route', life: 3, x: 800, y: 250, link: 'e:moloch', text: 'Somewhere out here the biggest ship in the world is always passing.' },
-    { id: 'rex', name: 'Whale water', life: 3, x: 175, y: 610, link: 'e:rex', text: 'Home waters of the Tyrannomobyus Rex.' },
-    { id: 'gourmet', name: 'Gourmet Island', life: 4, x: 150, y: 830, link: 'e:gourmet', text: 'The best food in the world, with a catch.' },
-    { id: 'demon', name: 'Demon Range', life: 5, x: 400, y: 680, link: 'g:Demon Range', text: 'Jagged peaks; a good place for a last-second rescue.' },
-    { id: 'farm', name: 'Wolperting farm', life: 5, x: 560, y: 720, link: 'e:wolperting', text: 'Rescued, whelps and all, from a Bollogg.' },
-    { id: 'academy', name: 'Nocturnal Academy', life: 6, x: 470, y: 470, link: 'e:nightingale', text: 'In the Gloomberg Mountains. Classes at night, labyrinth underneath.' },
-    { id: 'forest', name: 'The Great Forest', life: 7, x: 745, y: 500, link: 'e:spiderwitch', text: 'Very green, and very quiet.' },
-    { id: 'hiatus', name: 'A Dimensional Hiatus', life: 8, x: 880, y: 640, link: 'g:The 2364th Dimension', text: 'The way to the 2364th Dimension (and back).' },
-    { id: 'desert', name: 'Demerara Desert', life: 9, x: 540, y: 905, link: 'e:muggs', text: 'Sugar dunes; mirages; Muggs.' },
-    { id: 'tornado', name: 'The everlasting tornado', life: 9, x: 755, y: 860, link: 'g:Tornado City', text: 'Not a bus stop.' },
-    { id: 'head', name: 'The Bollogg’s head', life: 11, x: 390, y: 1060, link: 'e:1600h', text: 'A sleeping skull the size of a hill. Bring a map.' },
-    { id: 'atlantis', name: 'Atlantis', life: 5, x: 735, y: 1110, link: 'g:Atlantis', text: 'The capital. Bluebear means to get there.' },
+    // Seas, whirlpools, things that float
+    { id: 'malmstrom', name: 'The Malmstrom', kind: 'Whirlpool', region: 'Seas', x: 1010, y: 80, book: BB, link: 'g:Malmstrom', text: 'A gigantic whirlpool in the north Zamonian Sea that every sailor gives a very wide berth.' },
+    { id: 'minis', name: 'Minipirate waters', kind: 'Open sea', region: 'Seas', x: 760, y: 70, book: BB, link: 'e:minipirates', text: 'Where the smallest pirates in the world sail the biggest waves.' },
+    { id: 'icebergs', name: 'The frozen north', kind: 'Climate', region: 'Seas', x: 420, y: 70, book: 'Moers’ maps', text: 'Icebergs drift off the cold northern coast on Moers’ own map of Zamonia.' },
+    { id: 'molochsea', name: 'SS Moloch', kind: 'Vessel', region: 'Seas', x: 1300, y: 95, book: BB, link: 'e:moloch', text: 'The biggest ship in the world, a black iron mountain that never seems to stop sailing.' },
+    { id: 'hobgoblin', name: 'Hobgoblin Island', kind: 'Island', region: 'Seas', x: 90, y: 560, book: BB, link: 'e:hobgoblins', text: 'A gloomy wooded island whose half-ghostly locals feed on feelings.' },
+    { id: 'rex', name: 'Whale water', kind: 'Open sea', region: 'Seas', x: 130, y: 780, book: BB, link: 'e:rex', text: 'Home waters of the one-eyed Tyrannomobyus Rex, the gargantuan whale.' },
+    { id: 'gourmet', name: 'Gourmet Island', kind: 'Island (?)', region: 'Seas', x: 330, y: 920, book: BB, link: 'e:gourmet', text: 'The best food in the world grows here. Visitors find it very hard to leave.' },
+    { id: 'roaming', name: 'Roaming Rock', kind: 'Drifting island', region: 'Seas', x: 760, y: 930, book: 'Rumo & His Miraculous Adventures', text: 'A lump of volcanic rock that floated up from the sea floor and drifts with the currents, home to the one-eyed, very hungry Demonocles. Position: wherever the sea takes it.' },
+    // North
+    { id: 'murkholm', name: 'Murkholm', kind: 'City (Ornia)', region: 'North', x: 420, y: 215, book: 'Rumo & His Miraculous Adventures', text: 'A northern city wrapped in a living fog, built directly on top of the Netherworld.' },
+    { id: 'hel', name: 'Hel (beneath)', kind: 'Netherworld capital', region: 'North', x: 420, y: 300, book: 'Rumo & His Miraculous Adventures', text: 'Far underground lies the Netherworld, and its capital Hel, a city of Hellings and metalwork. Murkholm is the easiest way down.' },
+    { id: 'academy', name: 'Gloomberg Mountains', kind: 'Mountain range', region: 'North', x: 610, y: 255, book: BB, link: 'e:nightingale', text: 'Dark peaks riddled with caves. Professor Nightingale’s Nocturnal Academy sits here; classes are held at night.' },
+    { id: 'forest', name: 'The Great Forest', kind: 'Forest', region: 'North', x: 840, y: 255, book: BB, link: 'e:spiderwitch', text: 'Everyone avoids it on principle, according to Nightingale’s Encyclopedia. It is very green and very, very quiet.' },
+    // West
+    { id: 'lindworm', name: 'Lindworm Castle & Loch Loch', kind: 'Mountain fortress & lake', region: 'West', x: 245, y: 370, book: 'The City of Dreaming Books', text: 'A hollowed-out iron-ore mountain, home of the Lindworms (literary dragons), beside the lake they came out of.' },
+    { id: 'bookholm', name: 'Bookholm', kind: 'City', region: 'West', x: 330, y: 505, book: 'The City of Dreaming Books', text: 'The City of Dreaming Books: a sprawling book-trade city built over catacombs full of ancient books.' },
+    { id: 'hiatus', name: 'A Dimensional Hiatus', kind: 'Phenomenon', region: 'West', x: 470, y: 400, book: BB, link: 'g:Dimensional Hiatus', text: 'A hole between dimensions. Zamonia has several; this is just one of them.' },
+    { id: 'demon', name: 'Demon Range', kind: 'Mountain range', region: 'West', x: 520, y: 560, book: BB, link: 'g:Demon Range', text: 'Jagged, unfriendly peaks.' },
+    // Centre
+    { id: 'desert', name: 'Demerara Desert', kind: 'Sweet desert', region: 'Centre', x: 760, y: 500, book: BB, link: 'e:muggs', text: 'Central Zamonia’s desert of shell limestone, lava flour and prehistoric sugar, sculpted by the wind. Mirages are common.' },
+    { id: 'tornado', name: 'The everlasting tornado', kind: 'Twister', region: 'Centre', x: 960, y: 470, book: BB, link: 'g:Tornado City', text: 'A tornado that never stops wandering the desert’s eastern edge. Do not wait at the stop.' },
+    { id: 'farm', name: 'Wolperting farmland', kind: 'Farmland', region: 'Centre', x: 640, y: 660, book: BB, link: 'e:wolperting', text: 'Rolling farmland where Wolperting families raise their whelps.' },
+    { id: 'ingot', name: 'Ingotville', kind: 'Moving city', region: 'Centre', x: 470, y: 690, book: 'The Alchemaster’s Apprentice', text: 'Zamonia’s ugliest, dirtiest city: all rusty iron, lead and brass, and said to be one giant machine creeping very slowly towards an unknown destination. Position: approximate, and changing.' },
+    // East
+    { id: 'head', name: 'The Bollogg’s head', kind: 'Landmark', region: 'East', x: 1070, y: 360, book: BB, link: 'e:bollogg', text: 'A giant’s discarded head, the size of a hill. It is asleep. Its body is out there somewhere.' },
+    { id: 'atlantis', name: 'Atlantis', kind: 'Capital city', region: 'East', x: 1215, y: 250, book: BB, link: 'g:Atlantis', text: 'Zamonia’s capital, on the north-eastern tip (where Moers’ world map puts it). Famous for its professional liars.' },
+    { id: 'malaisea', name: 'Malaisea', kind: 'Town (Muchwater Marshes)', region: 'East', x: 1150, y: 600, book: 'The Alchemaster’s Apprentice', text: 'A town in East Zamonia’s Muchwater Marshes where everyone is always ill, thanks to its tyrant alchemist Ghoolion.' },
+    // South
+    { id: 'hackonia', name: 'Hackonia & Wotan’s Cleft', kind: 'Region', region: 'South', x: 330, y: 760, book: 'Rumo (also on Bluebear’s map)', text: 'South-western land of the Hackonian Dwarves, cut off from the rest of Zamonia by a great chasm, Wotan’s Cleft. Rumo grew up here.' },
+    { id: 'impic', name: 'Impic Alps', kind: 'Mountain range', region: 'South', x: 760, y: 790, book: 'Zamonia novels', link: 'e:fredda', text: 'Southern mountains, home of the Alpine Imps (very hairy, very friendly).' },
+    { id: 'nairland', name: 'Nairland & Mole Hill Volcano', kind: 'Region & volcano', region: 'South', x: 1000, y: 760, book: BB, text: 'A volcano in the middle of southern Nairland that looks, from far off, like a harmless molehill. Nobody who goes there comes back.' },
   ];
 
-  return { LIVES, ENCYCLOPEDIA, GLOSSARY, PLACES };
+  // The wider world, after Moers' sketch "Zamonia in relation to the world".
+  // Lost continents (Moers' inventions) alongside the ones that survived.
+  const WORLD = [
+    { name: 'Zamonia', x: 330, y: 235, lost: true, home: true },
+    { name: 'North America', x: 170, y: 150 }, { name: 'South America', x: 260, y: 400 },
+    { name: 'Eurasia', x: 750, y: 150 }, { name: 'Africa', x: 545, y: 320 }, { name: 'Australia', x: 900, y: 430 }, { name: 'Greenland', x: 300, y: 40 },
+    { name: 'Lesser Trollia', x: 430, y: 85, lost: true }, { name: 'Greater Trollia', x: 480, y: 115, lost: true },
+    { name: 'Murkia', x: 400, y: 330, lost: true }, { name: 'Cataclysmia', x: 470, y: 450, lost: true },
+    { name: 'Uria', x: 70, y: 380, lost: true }, { name: 'Pernia', x: 90, y: 520, lost: true },
+    { name: 'Yhôll', x: 740, y: 420, lost: true }, { name: 'Zomeia', x: 620, y: 470, lost: true },
+    { name: 'Fridgia', x: 900, y: 50, lost: true }, { name: 'Unland', x: 900, y: 560, lost: true }, { name: 'Antarchæa', x: 500, y: 570, lost: true },
+  ];
+
+  return { LIVES, ENCYCLOPEDIA, GLOSSARY, PLACES, WORLD };
 })();
