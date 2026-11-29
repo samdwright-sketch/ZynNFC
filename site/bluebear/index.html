@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#24446b">
+<title>Bluebear's Logbook</title>
+<link rel="icon" href="../icons/peen-64.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IM+Fell+English:ital@0;1&family=Patrick+Hand&family=Silkscreen&display=swap" rel="stylesheet">
+<!-- A secret companion to Walter Moers' "The 13½ Lives of Captain Bluebear",
+     reached only from Nicola's sticker (tap.samdw.ca/bluebear/?t=...). Not
+     linked from the hub. Every name and idea in here is Moers'. -->
+<style>
+  :root {
+    --sea: #24446b; --sea2: #3d6c94; --paper: #f6ecd2; --paper2: #ead9b0; --ink: #2b2233; --muted: #6b5d55;
+    --blue: #4c7fd1; --red: #c2304f; --gold: #f6c453;
+    --hand: "Patrick Hand", "Comic Sans MS", cursive; --fell: "IM Fell English", Georgia, serif; --pixel: "Silkscreen", monospace;
+  }
+  * { box-sizing: border-box; }
+  html { background: var(--sea); }
+  body { margin: 0; min-height: 100svh; color: var(--ink); font: 18px/1.5 var(--fell);
+    background:
+      radial-gradient(60vmax 40vmax at 10% 0%, rgba(140, 200, 230, .35), transparent 70%),
+      radial-gradient(50vmax 40vmax at 100% 100%, rgba(246, 196, 83, .18), transparent 70%),
+      repeating-radial-gradient(circle at 50% 120%, transparent 0 22px, rgba(255, 255, 255, .035) 22px 24px),
+      var(--sea); }
+  main { max-width: 640px; margin: 0 auto; padding: calc(14px + env(safe-area-inset-top, 0px)) 16px calc(28px + env(safe-area-inset-bottom, 0px)); }
+
+  /* PEEN banner, kept small so the book is the star */
+  .peen { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 14px;
+    font: 400 11px/1 var(--pixel); letter-spacing: .1em; }
+  .peen a { color: #fff; text-decoration: none; padding: 6px 8px; background: rgba(255, 255, 255, .12); border: 1px solid rgba(255, 255, 255, .25); }
+  .peen span { color: rgba(255, 255, 255, .7); }
+
+  .paper { position: relative; background: var(--paper); border-radius: 6px 10px 8px 12px; padding: 20px 18px;
+    box-shadow: 0 2px 0 var(--paper2), 0 14px 30px rgba(0, 0, 0, .35);
+    background-image: radial-gradient(circle at 20% 10%, rgba(255, 255, 255, .5), transparent 40%), radial-gradient(circle at 90% 90%, rgba(180, 140, 80, .18), transparent 50%); }
+  .paper + .paper { margin-top: 18px; }
+
+  header.cover { text-align: center; color: #fff; margin: 6px 0 18px; }
+  .cover h1 { margin: 0; font: 400 clamp(34px, 9vw, 54px)/1 var(--hand); letter-spacing: .02em; text-shadow: 3px 3px 0 var(--red), 6px 6px 0 rgba(0, 0, 0, .25); transform: rotate(-2deg); }
+  .cover .sub { margin: 10px 0 0; font: italic 16px/1.4 var(--fell); opacity: .9; }
+  .cover .bear { width: 110px; height: 110px; margin: 0 auto 6px; display: block; }
+
+  .for { font: 400 22px/1.3 var(--hand); margin: 0 0 6px; }
+  .note { margin: 0; }
+  .small { font-size: 14px; color: var(--muted); }
+
+  /* life selector */
+  .lives label { display: block; font: 400 20px/1.2 var(--hand); margin-bottom: 8px; }
+  .lifebar { display: flex; flex-wrap: wrap; gap: 6px; }
+  .lifebar button { font: 400 17px/1 var(--hand); min-width: 40px; height: 40px; padding: 0 8px; border: 2px solid var(--ink);
+    background: #fff8e6; color: var(--ink); border-radius: 50% 46% 52% 48%; cursor: pointer; }
+  .lifebar button[aria-pressed="true"] { background: var(--blue); color: #fff; transform: rotate(-4deg) scale(1.08); box-shadow: 2px 2px 0 var(--ink); }
+  .lifenow { margin: 10px 0 0; font-style: italic; }
+
+  /* tiles */
+  .tiles { display: grid; grid-template-columns: 1fr; gap: 14px; margin-top: 18px; }
+  @media (min-width: 560px) { .tiles { grid-template-columns: repeat(3, 1fr); } }
+  .tile { display: block; text-align: center; padding: 16px 12px 14px; background: var(--paper); color: var(--ink); text-decoration: none;
+    border: 2px solid var(--ink); border-radius: 12px 8px 14px 10px; box-shadow: 4px 5px 0 rgba(0, 0, 0, .3); cursor: pointer; font: inherit; width: 100%; }
+  .tile:nth-child(1) { transform: rotate(-1.2deg); } .tile:nth-child(2) { transform: rotate(.8deg); } .tile:nth-child(3) { transform: rotate(-.6deg); }
+  .tile:hover, .tile:focus-visible { transform: rotate(0) translateY(-2px); outline: none; box-shadow: 6px 8px 0 rgba(0, 0, 0, .3); }
+  .tile svg { width: 72px; height: 72px; }
+  .tile b { display: block; font: 400 24px/1.1 var(--hand); margin-top: 4px; }
+  .tile small { display: block; font-size: 14px; color: var(--muted); }
+
+  /* views */
+  .view[hidden] { display: none; }
+  .back { display: inline-block; margin-bottom: 12px; font: 400 18px/1 var(--hand); color: #fff; background: none; border: 0; cursor: pointer; padding: 6px 0; }
+  h2 { margin: 0 0 4px; font: 400 32px/1.1 var(--hand); }
+  .credit-line { margin: 0 0 14px; font-size: 14px; color: var(--muted); font-style: italic; }
+  .search { width: 100%; font: 17px var(--fell); padding: 10px 12px; border: 2px solid var(--ink); border-radius: 8px; background: #fffaf0; margin-bottom: 12px; }
+
+  .entry { padding: 14px 0; border-top: 1.5px dashed rgba(43, 34, 51, .35); }
+  .entry:first-of-type { border-top: 0; }
+  .entry h3 { margin: 0; font: 400 24px/1.15 var(--hand); }
+  .entry .kind { font-size: 14px; font-style: italic; color: var(--muted); }
+  .entry p { margin: 6px 0 0; }
+  .entry .dropcap::first-letter { float: left; font-size: 46px; line-height: .9; padding: 4px 6px 0 0; color: var(--red); }
+  .tag { display: inline-block; font: 400 13px/1 var(--hand); padding: 3px 7px; border: 1.5px solid var(--ink); border-radius: 10px; margin-left: 6px; vertical-align: 3px; background: #fff8e6; }
+
+  /* spoilers: blurred until tapped */
+  .spoiler { position: relative; cursor: pointer; border-radius: 6px; }
+  .spoiler .sp-inner { filter: blur(6px); user-select: none; transition: filter .25s; }
+  .spoiler::after { content: attr(data-msg); position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 4px;
+    font: 400 15px/1.2 var(--hand); color: var(--ink); background: rgba(246, 236, 210, .55); border: 1.5px dashed var(--red); border-radius: 6px; }
+  .spoiler.open { cursor: auto; }
+  .spoiler.open .sp-inner { filter: none; user-select: auto; }
+  .spoiler.open::after { display: none; }
+  .locked-entry h3 { color: var(--muted); }
+
+  /* glossary */
+  dl { margin: 0; } dt { font: 400 22px/1.2 var(--hand); margin-top: 14px; } dd { margin: 2px 0 0; }
+
+  /* map */
+  .mapwrap { margin: 0 -6px; border-radius: 8px; overflow: hidden; border: 2px solid var(--ink); background: #8fc0d2; }
+  .map { display: block; width: 100%; height: auto; }
+  .map .lbl { font-family: var(--hand); fill: var(--ink); }
+  .map .plabel { font-size: 24px; paint-order: stroke; stroke: #fff8e6; stroke-width: 5px; stroke-linejoin: round; }
+  .map .region { fill: rgba(43, 34, 51, .32); letter-spacing: .1em; }
+  .map .place { cursor: pointer; outline: none; }
+  .map .place:hover .art, .map .place:focus-visible .art { filter: drop-shadow(0 0 6px #fff); }
+  .map .place.locked .art { opacity: .12; }
+  .map .fog { fill: #f4f1ea; opacity: .95; }
+  .map .fogq { fill: #8a8090; }
+  .pop { position: fixed; left: 50%; bottom: calc(14px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); width: min(560px, calc(100% - 24px));
+    background: var(--paper); border: 2px solid var(--ink); border-radius: 12px; padding: 14px 16px; box-shadow: 0 10px 30px rgba(0, 0, 0, .45); z-index: 5; }
+  .pop[hidden] { display: none; }
+  .pop h3 { margin: 0 34px 0 0; font: 400 26px/1.1 var(--hand); }
+  .pop p { margin: 6px 0 0; }
+  .pop .x { position: absolute; top: 6px; right: 8px; font: 400 26px/1 var(--hand); background: none; border: 0; cursor: pointer; color: var(--ink); }
+  .btn { display: inline-block; margin-top: 10px; font: 400 18px/1 var(--hand); padding: 9px 14px; border: 2px solid var(--ink); border-radius: 10px; background: var(--gold); color: var(--ink); cursor: pointer; text-decoration: none; }
+  .btn.alt { background: #fff8e6; }
+
+  /* credits */
+  .credits { margin-top: 22px; font-size: 15px; }
+  .credits h2 { font-size: 26px; }
+  .credits p { margin: 8px 0 0; }
+  footer { margin-top: 18px; text-align: center; color: rgba(255, 255, 255, .75); font: 400 11px/1.4 var(--pixel); letter-spacing: .08em; }
+  footer em { color: var(--gold); font-style: normal; }
+  footer .moers { display: block; margin-bottom: 6px; font: italic 14px/1.4 var(--fell); letter-spacing: 0; }
+
+  .gate { text-align: center; }
+  .gate h2 { margin-bottom: 8px; }
+</style>
+</head>
+<body>
+<main>
+  <nav class="peen"><a href="../hub/">&larr; PEEN</a><span>a sticker secret</span></nav>
+
+  <header class="cover">
+    <svg class="bear" viewBox="-60 -60 120 120" aria-hidden="true">
+      <circle r="56" fill="#fff8e6" stroke="#2b2233" stroke-width="3"/>
+      <circle cx="-30" cy="-30" r="14" fill="#4c7fd1" stroke="#2b2233" stroke-width="3"/><circle cx="30" cy="-30" r="14" fill="#4c7fd1" stroke="#2b2233" stroke-width="3"/>
+      <circle cx="-30" cy="-30" r="6" fill="#8fb4ef"/><circle cx="30" cy="-30" r="6" fill="#8fb4ef"/>
+      <path d="M-38,8 C-40,-34 40,-34 38,8 C36,40 -36,40 -38,8Z" fill="#4c7fd1" stroke="#2b2233" stroke-width="3"/>
+      <ellipse cy="16" rx="20" ry="15" fill="#b9d0f5" stroke="#2b2233" stroke-width="2.5"/>
+      <ellipse cy="8" rx="7" ry="5" fill="#2b2233"/><path d="M0,13 L0,20 M-8,22 Q0,28 8,22" fill="none" stroke="#2b2233" stroke-width="2.5" stroke-linecap="round"/>
+      <circle cx="-14" cy="-6" r="5" fill="#fff"/><circle cx="14" cy="-6" r="5" fill="#fff"/><circle cx="-13" cy="-5" r="2.5" fill="#2b2233"/><circle cx="15" cy="-5" r="2.5" fill="#2b2233"/>
+      <path d="M-36,-26 C-20,-48 20,-48 36,-26 L30,-18 C10,-30 -10,-30 -30,-18Z" fill="#1d1b22" stroke="#2b2233" stroke-width="2"/>
+      <path d="M-8,-36 l4,-6 l4,6 l4,-6 l4,6" fill="none" stroke="#f6c453" stroke-width="2"/>
+    </svg>
+    <h1>Bluebear's Logbook</h1>
+    <p class="sub">A reader's companion to <i>The 13&frac12; Lives of Captain Bluebear</i><br>by Walter Moers</p>
+  </header>
+
+  <!-- Shown until we know who is reading -->
+  <section id="gate" class="paper gate">
+    <h2 id="gateTitle">Unrolling the chart&hellip;</h2>
+    <p id="gateMsg" class="note">One moment.</p>
+    <div id="gateBtns"></div>
+  </section>
+
+  <div id="app" hidden>
+    <!-- HOME -->
+    <section class="view" id="v-home">
+      <div class="paper">
+        <p class="for">For Nicola, with love from your Secret Santa</p>
+        <p class="note">Bluebear forgets nothing, thanks to Professor Nightingale. You might, though. So here's a glossary, an encyclopedia and a map of Zamonia. Tell it how far you've read and it keeps the rest secret.</p>
+      </div>
+      <div class="paper lives">
+        <label>Which life are you on?</label>
+        <div class="lifebar" id="lifebar" role="group" aria-label="Reading progress"></div>
+        <p class="lifenow" id="lifenow"></p>
+        <p class="small">Anything past this point stays fogged or blurred. You can always tap to peek.</p>
+      </div>
+      <div class="tiles">
+        <button class="tile" data-go="glossary">
+          <svg viewBox="-40 -40 80 80" aria-hidden="true"><path d="M-26,-30 L22,-30 C30,-30 30,-22 22,-22 L-18,-22 L-18,30 L-26,30Z" fill="#f6ecd2" stroke="#2b2233" stroke-width="2.5"/><rect x="-18" y="-22" width="44" height="52" rx="3" fill="#fff8e6" stroke="#2b2233" stroke-width="2.5"/><path d="M-10,-10 L18,-10 M-10,0 L14,0 M-10,10 L18,10 M-10,20 L8,20" stroke="#4c7fd1" stroke-width="2.5" stroke-linecap="round"/><text x="-2" y="-12" font-family="Patrick Hand" font-size="0">A</text></svg>
+          <b>Glossary</b><small>Odd words, Zamonian things</small>
+        </button>
+        <button class="tile" data-go="encyclopedia">
+          <svg viewBox="-40 -40 80 80" aria-hidden="true"><path d="M-32,-24 C-16,-30 -4,-28 0,-22 C4,-28 16,-30 32,-24 L32,26 C16,20 4,22 0,28 C-4,22 -16,20 -32,26Z" fill="#c2304f" stroke="#2b2233" stroke-width="2.5"/><path d="M-28,-20 C-14,-25 -4,-22 0,-17 L0,22 C-4,17 -14,15 -28,20Z" fill="#fff8e6" stroke="#2b2233" stroke-width="2"/><path d="M28,-20 C14,-25 4,-22 0,-17 L0,22 C4,17 14,15 28,20Z" fill="#fff8e6" stroke="#2b2233" stroke-width="2"/><circle cx="-14" cy="-4" r="6" fill="#f6c453" stroke="#2b2233" stroke-width="1.5"/><path d="M6,-8 L22,-10 M6,0 L22,-2 M6,8 L18,7" stroke="#2b2233" stroke-width="1.6"/></svg>
+          <b>Encyclopedia</b><small>Creatures, people, phenomena</small>
+        </button>
+        <button class="tile" data-go="map">
+          <svg viewBox="-40 -40 80 80" aria-hidden="true"><path d="M-34,-24 L-12,-30 L12,-22 L34,-28 L34,26 L12,32 L-12,24 L-34,30Z" fill="#8fc0d2" stroke="#2b2233" stroke-width="2.5"/><path d="M-12,-30 L-12,24 M12,-22 L12,32" stroke="#2b2233" stroke-width="1.5"/><path d="M-26,-8 C-20,-20 0,-18 4,-6 C10,8 24,2 26,12 C20,22 -4,22 -10,14 C-20,6 -30,4 -26,-8Z" fill="#f2deaa" stroke="#2b2233" stroke-width="1.8"/><path d="M-14,0 L-4,4 L6,0" fill="none" stroke="#c2304f" stroke-width="2" stroke-dasharray="3 2"/><path d="M4,-4 l4,4 M8,-4 l-4,4" stroke="#c2304f" stroke-width="2.4"/></svg>
+          <b>Map</b><small>Zamonia, as Bluebear saw it</small>
+        </button>
+      </div>
+      <section class="paper credits">
+        <h2>All credit to Walter Moers</h2>
+        <p><b>Captain Bluebear, Zamonia, and every creature, place, word and joke on this page were invented by Walter Moers</b>, who also drew the wonderful illustrations in the book. <i>Die 13&frac12; Leben des K&auml;pt'n Blaub&auml;r</i> was first published by Eichborn in 1999. The English translation, <i>The 13&frac12; Lives of Captain Bluebear</i>, is by John Brownjohn (Secker &amp; Warburg, 2000).</p>
+        <p>Bluebear began as Moers' puppet character on the German children's show <i>Die Sendung mit der Maus</i>. Zamonia goes on in <i>Rumo &amp; His Miraculous Adventures</i>, <i>The City of Dreaming Books</i>, <i>Ensel and Krete</i> and more.</p>
+        <p class="small">This is a private, unofficial fan gift. The summaries and the map are our own sketches, made in admiration and not affiliated with Moers or his publishers. For the real thing, and the real map, read the book. Official site: <a href="https://www.zamonien.de/" target="_blank" rel="noopener">zamonien.de</a>.</p>
+      </section>
+    </section>
+
+    <!-- GLOSSARY -->
+    <section class="view" id="v-glossary" hidden>
+      <button class="back" data-go="home">&larr; Back to the logbook</button>
+      <div class="paper">
+        <h2>Glossary</h2>
+        <p class="credit-line">Terms from Walter Moers' Zamonia, explained (spoiler-aware).</p>
+        <input class="search" type="search" placeholder="Search words&hellip;" data-search="glossary" aria-label="Search glossary">
+        <dl id="glossaryList"></dl>
+      </div>
+    </section>
+
+    <!-- ENCYCLOPEDIA -->
+    <section class="view" id="v-encyclopedia" hidden>
+      <button class="back" data-go="home">&larr; Back to the logbook</button>
+      <div class="paper">
+        <h2>Encyclopedia</h2>
+        <p class="credit-line">After <i>The Encyclopedia of Marvels, Life Forms and Other Phenomena of Zamonia and its Environs</i> by Prof. Abdullah Nightingale, which is to say, by Walter Moers.</p>
+        <input class="search" type="search" placeholder="Search creatures, people&hellip;" data-search="encyclopedia" aria-label="Search encyclopedia">
+        <div id="encyclopediaList"></div>
+      </div>
+    </section>
+
+    <!-- MAP -->
+    <section class="view" id="v-map" hidden>
+      <button class="back" data-go="home">&larr; Back to the logbook</button>
+      <div class="paper">
+        <h2>Zamonia &amp; Environs</h2>
+        <p class="credit-line">A fan's sketch of Walter Moers' continent. Not his map (the real one is in the book). Tap a place; fogged places come later in your reading.</p>
+        <div class="mapwrap" id="mapwrap"></div>
+      </div>
+    </section>
+
+    <footer>
+      <span class="moers">Captain Bluebear &amp; Zamonia &copy; Walter Moers. English translation by John Brownjohn.</span>
+      powered by PEEN-<em>IS</em>
+    </footer>
+  </div>
+
+  <div class="pop" id="pop" hidden role="dialog" aria-live="polite"><button class="x" aria-label="Close">&times;</button><div id="popBody"></div></div>
+</main>
+
+<script src="../shared.js"></script>
+<script src="data.js"></script>
+<script src="map.js"></script>
+<script>
+(function () {
+  'use strict';
+  // Who may open the logbook: Nicola (her sticker signs her in) and Sam, for testing.
+  const ALLOWED = ['50730c0d-baa9-471d-82f9-c6e39afb907f', 'f3aae234-1707-490d-88aa-e1ff68992784'];
+  const KEY = 'bluebear.life';
+  const { LIVES, ENCYCLOPEDIA, GLOSSARY, PLACES } = window.BB;
+  const $ = (s) => document.querySelector(s);
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const lifeName = (n) => (n === 13.5 ? '13½' : String(n));
+
+  let progress = 0;
+  try { const v = parseFloat(localStorage.getItem(KEY)); if (!isNaN(v)) progress = v; } catch { /* private mode */ }
+
+  // ---------- gate ----------
+  async function gate() {
+    // Strip the sticker ID from the address bar once it's been used.
+    const done = () => { if (location.search) history.replaceState(null, '', location.pathname + location.hash); };
+    let s = null;
+    try { await window.Samdw.ready; s = await window.Samdw.session(); } catch { /* offline */ }
+    done();
+    if (s && ALLOWED.includes(s.user.id)) { $('#gate').hidden = true; $('#app').hidden = false; start(); return; }
+    const hub = '../hub/?next=' + encodeURIComponent(location.origin + location.pathname);
+    $('#gateTitle').textContent = 'This logbook belongs to Nicola';
+    if (window.Samdw.tapResult === 'off') $('#gateMsg').textContent = 'This sticker has been turned off.';
+    else if (s) $('#gateMsg').textContent = 'You’re signed in to PEEN, but this page is a gift for someone else. Ahoy anyway!';
+    else $('#gateMsg').innerHTML = 'Tap her sticker again, or sign in on the PEEN hub.<br><span class="small">(Bluebear would tell you a tall tale about how you got here.)</span>';
+    $('#gateBtns').innerHTML = `<a class="btn" href="${s ? '../hub/' : hub}">${s ? 'Go to PEEN' : 'Sign in on PEEN'}</a>`;
+  }
+
+  // ---------- spoilers ----------
+  const spoiler = (html, life) => `<div class="spoiler" data-msg="Spoiler from life ${lifeName(life)}. Tap to peek."><div class="sp-inner">${html}</div></div>`;
+  document.addEventListener('click', (e) => {
+    const sp = e.target.closest('.spoiler');
+    if (sp && !sp.classList.contains('open')) { sp.classList.add('open'); e.stopPropagation(); }
+  }, true);
+
+  // ---------- life selector ----------
+  function renderLives() {
+    $('#lifebar').innerHTML = LIVES.map((l) => `<button aria-pressed="${l.n === progress}" data-life="${l.n}" title="${esc(l.title)}">${l.n === 0 ? 'Not yet' : lifeName(l.n)}</button>`).join('');
+    const l = LIVES.find((x) => x.n === progress) || LIVES[0];
+    $('#lifenow').textContent = progress === 0 ? 'Nothing past the first page will show.' : `Life ${lifeName(l.n)}: ${l.title}. ${l.blurb}`;
+  }
+  $('#lifebar').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-life]'); if (!b) return;
+    progress = parseFloat(b.dataset.life);
+    try { localStorage.setItem(KEY, String(progress)); } catch { /* ignore */ }
+    renderAll();
+  });
+
+  // ---------- lists ----------
+  function laterHtml(later) {
+    return (later || []).map((x) => x.life <= progress ? `<p>${esc(x.text)}</p>` : spoiler(`<p>${esc(x.text)}</p>`, x.life)).join('');
+  }
+  function renderEncyclopedia(q = '') {
+    q = q.trim().toLowerCase();
+    $('#encyclopediaList').innerHTML = ENCYCLOPEDIA.filter((e) => !q || (e.life <= progress && (e.name + ' ' + e.kind + ' ' + e.text).toLowerCase().includes(q))).map((e) => {
+      if (e.life > progress) {
+        return `<article class="entry locked-entry" id="e-${e.id}"><h3>Unknown creature <span class="tag">life ${lifeName(e.life)}</span></h3>
+          ${spoiler(`<h3>${esc(e.name)}</h3><div class="kind">${esc(e.kind)}</div><p>${esc(e.text)}</p>${laterHtml(e.later)}`, e.life)}</article>`;
+      }
+      return `<article class="entry" id="e-${e.id}"><h3>${esc(e.name)}</h3><div class="kind">${esc(e.kind)} &middot; first met in ${e.life === 0 ? 'the introduction' : 'life ' + lifeName(e.life)}</div>
+        <p class="dropcap">${esc(e.text)}</p>${laterHtml(e.later)}</article>`;
+    }).join('') || '<p class="small">Nothing by that name in the Encyclopedia (yet).</p>';
+  }
+  function renderGlossary(q = '') {
+    q = q.trim().toLowerCase();
+    const rows = GLOSSARY.slice().sort((a, b) => a.term.localeCompare(b.term)).filter((g) => !q || (g.life <= progress && (g.term + ' ' + g.def).toLowerCase().includes(q)));
+    $('#glossaryList').innerHTML = rows.map((g) => g.life > progress
+      ? `<dt id="g-${esc(g.term)}">??? <span class="tag">life ${lifeName(g.life)}</span></dt><dd>${spoiler(`<b>${esc(g.term)}</b>: ${esc(g.def)}${laterHtml(g.later)}`, g.life)}</dd>`
+      : `<dt id="g-${esc(g.term)}">${esc(g.term)}</dt><dd>${esc(g.def)}${laterHtml(g.later)}</dd>`).join('') || '<p class="small">No such word in Zamonia (that you’ve reached).</p>';
+  }
+  document.querySelectorAll('[data-search]').forEach((inp) => inp.addEventListener('input', () =>
+    inp.dataset.search === 'glossary' ? renderGlossary(inp.value) : renderEncyclopedia(inp.value)));
+
+  // ---------- map ----------
+  function renderMap() {
+    $('#mapwrap').innerHTML = window.BBMap.render(progress);
+  }
+  function openPlace(id) {
+    const p = PLACES.find((x) => x.id === id); if (!p) return;
+    const [kind, ref] = p.link.split(':');
+    const more = `<button class="btn alt" data-jump="${kind}:${esc(ref)}">Read more in the ${kind === 'e' ? 'Encyclopedia' : 'Glossary'}</button>`;
+    const body = `<h3>${esc(p.name)}</h3><p class="small">Life ${lifeName(p.life)}: ${esc(LIVES.find((l) => l.n === p.life).title)}</p><p>${esc(p.text)}</p>${more}`;
+    $('#popBody').innerHTML = p.life > progress ? `<h3>Somewhere in the fog…</h3><p>You reach this place in life ${lifeName(p.life)}.</p>${spoiler(body, p.life)}` : body;
+    $('#pop').hidden = false;
+  }
+  $('#mapwrap').addEventListener('click', (e) => { const g = e.target.closest('.place'); if (g) openPlace(g.dataset.id); });
+  $('#mapwrap').addEventListener('keydown', (e) => { const g = e.target.closest('.place'); if (g && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openPlace(g.dataset.id); } });
+  $('#pop .x').addEventListener('click', () => { $('#pop').hidden = true; });
+  $('#pop').addEventListener('click', (e) => {
+    const j = e.target.closest('[data-jump]'); if (!j) return;
+    const [kind, ref] = j.dataset.jump.split(':');
+    $('#pop').hidden = true;
+    go(kind === 'e' ? 'encyclopedia' : 'glossary', kind === 'e' ? 'e-' + ref : 'g-' + ref);
+  });
+
+  // ---------- navigation ----------
+  function go(view, anchor) {
+    document.querySelectorAll('.view').forEach((v) => { v.hidden = v.id !== 'v-' + view; });
+    $('#pop').hidden = true;
+    if (location.hash.slice(1) !== view) history.pushState(null, '', view === 'home' ? location.pathname : '#' + view);
+    if (anchor) { const el = document.getElementById(anchor); if (el) { el.scrollIntoView({ block: 'center' }); el.animate?.([{ background: '#fff2c2' }, { background: 'transparent' }], 1600); return; } }
+    window.scrollTo(0, 0);
+  }
+  document.addEventListener('click', (e) => { const b = e.target.closest('[data-go]'); if (b) go(b.dataset.go); });
+  window.addEventListener('popstate', () => go(location.hash.slice(1) || 'home'));
+
+  function renderAll() { renderLives(); renderEncyclopedia(); renderGlossary(); renderMap(); }
+  function start() { renderAll(); const h = location.hash.slice(1); go(['glossary', 'encyclopedia', 'map'].includes(h) ? h : 'home'); }
+
+  gate();
+})();
+</script>
+</body>
+</html>
