@@ -266,24 +266,107 @@ window.BBMap = (function () {
   }
 
 
-  // Scenery: hills, grass tufts, rivers, fish, gulls, coastal hatching.
+  // ---------- New landmarks (other Moers books) ----------
+  Object.assign(D, {
+    icebergs() {
+      const berg = (x, y, k) => `<g transform="translate(${x},${y}) scale(${k})"><path d="M-30,10 L-18,-22 L-6,-8 L4,-34 L18,-4 L30,10Z" fill="#f4fbff" stroke="${INK}" stroke-width="1.8"/><path d="M4,-34 L8,-6 L18,-4" fill="#cfe6f3"/><path d="M-36,12 L36,12" stroke="#2f5d78" stroke-width="1.2"/></g>`;
+      return berg(-60, 0, 1) + berg(10, -12, .8) + berg(70, 6, 1.1) + `<g transform="translate(-8,22)"><ellipse rx="10" ry="6" fill="#fff" stroke="${INK}" stroke-width="1.2"/><circle cx="8" cy="-5" r="4" fill="#fff" stroke="${INK}" stroke-width="1.2"/><circle cx="9" cy="-6" r=".9" fill="${INK}"/></g>`;
+    },
+    murkholm() {
+      let s = '';
+      [[-40, 30], [-20, 44], [0, 26], [22, 40], [40, 34]].forEach(([x, h]) => {
+        s += `<path d="M${x - 9},14 L${x - 9},${14 - h} L${x},${4 - h} L${x + 9},${14 - h} L${x + 9},14Z" fill="#6a6f86" stroke="${INK}" stroke-width="1.5"/><rect x="${x - 2}" y="${20 - h}" width="4" height="5" fill="#f6d36a"/>`; });
+      s += `<g transform="translate(58,-10)"><path d="M-6,24 L-4,-30 L4,-30 L6,24Z" fill="#fff" stroke="${INK}" stroke-width="1.5"/><path d="M-4,-14 L4,-14 M-5,4 L5,4" stroke="#c2304f" stroke-width="5"/><rect x="-6" y="-40" width="12" height="10" fill="#f6d36a" stroke="${INK}" stroke-width="1.3"/><path d="M6,-35 L40,-44 L40,-26Z" fill="#fff3b0" opacity=".6"/></g>`;
+      return s + `<g fill="#e9eef3" opacity=".78" filter="url(#cloud)"><ellipse cx="-20" cy="16" rx="60" ry="12"/><ellipse cx="30" cy="8" rx="44" ry="10"/></g>
+        <g transform="translate(-8,10)"><circle cx="-6" cy="0" r="2.6" fill="${INK}"/><circle cx="6" cy="0" r="2.6" fill="${INK}"/></g>`;
+    },
+    hel() {
+      return `<path d="M-60,-14 C-30,-4 30,-4 60,-14" fill="none" stroke="${INK}" stroke-width="1.4" stroke-dasharray="4 4"/>
+        <path d="M-50,-10 C-50,30 50,30 50,-10 Z" fill="#3a2430" opacity=".8" stroke="${INK}" stroke-width="1.5"/>
+        ${[-28, -10, 8, 26].map((x, i) => `<path d="M${x - 6},16 L${x - 6},${2 - i % 2 * 6} L${x},${-4 - i % 2 * 6} L${x + 6},${2 - i % 2 * 6} L${x + 6},16Z" fill="#c2304f" stroke="${INK}" stroke-width="1"/>`).join('')}
+        <path d="M-40,18 q6,-8 12,0 q6,-8 12,0 q6,-8 12,0 q6,-8 12,0 q6,-8 12,0 q6,-8 12,0" fill="none" stroke="#f6a63a" stroke-width="2"/>
+        <path d="M0,-30 L0,-16 M-4,-20 L0,-14 L4,-20" stroke="${INK}" stroke-width="1.6" fill="none"/>`;
+    },
+    lindworm() {
+      return `<path d="${blob(-50, 26, 44, 18, .2)}" fill="#5f9fc0" stroke="${INK}" stroke-width="1.6"/>
+        <path d="M-62,24 q4,-6 8,0 q4,-6 8,0" fill="none" stroke="#fff" stroke-width="1.2"/>
+        <path d="M-10,30 L10,-40 L24,-24 L34,-52 L60,30Z" fill="#8a7a6a" stroke="${INK}" stroke-width="2" stroke-linejoin="round"/>
+        ${[[14, -10], [30, -30], [36, 6], [22, 14], [44, -6]].map(([x, y]) => `<path d="M${x - 3},${y + 5} L${x - 3},${y} a3,3 0 0 1 6,0 L${x + 3},${y + 5}Z" fill="#f6d36a" stroke="${INK}" stroke-width=".9"/>`).join('')}
+        <path d="M34,-52 L34,-66 L46,-62 L34,-58" fill="#c2304f" stroke="${INK}" stroke-width="1"/>
+        <g transform="translate(-50,20)"><path d="M-10,0 C-6,-14 6,-14 8,-4 C10,-14 20,-10 16,-2" fill="none" stroke="#2f7a5f" stroke-width="4" stroke-linecap="round"/><circle cx="16" cy="-4" r="1.4" fill="${INK}"/></g>`;
+    },
+    bookholm() {
+      let s = `<path d="${blob(0, 10, 70, 30, .12)}" fill="#e2c98d" stroke="${INK}" stroke-width="1.6"/>`;
+      [[-48, 30], [-30, 52], [-12, 38], [6, 64], [24, 44], [42, 34], [58, 24]].forEach(([x, h], i) => {
+        s += `<path d="M${x - 8},20 L${x - 8},${20 - h} L${x - 4},${14 - h} L${x + 4},${16 - h} L${x + 8},${20 - h} L${x + 8},20Z" fill="${['#c99a62', '#e8d3a0', '#a77b4d', '#d9a65a'][i % 4]}" stroke="${INK}" stroke-width="1.3"/>`;
+        for (let y = 26 - h; y < 16; y += 9) s += `<rect x="${x - 3}" y="${y}" width="6" height="4" fill="#f6d36a"/>`; });
+      // books flying out of the chimneys, and catacombs below
+      s += `<g transform="translate(14,-58) rotate(-18)"><path d="M-8,0 L0,-4 L8,0 L8,10 L0,6 L-8,10Z" fill="#c2304f" stroke="${INK}" stroke-width="1"/></g>
+        <g transform="translate(-34,-40) rotate(14)"><path d="M-6,0 L0,-3 L6,0 L6,8 L0,5 L-6,8Z" fill="#4c7fd1" stroke="${INK}" stroke-width="1"/></g>
+        <path d="M-50,30 C-30,40 -10,34 0,42 C14,50 34,40 52,46" fill="none" stroke="${INK}" stroke-width="1.2" stroke-dasharray="3 4"/>`;
+      return s;
+    },
+    ingot() {
+      return `<g transform="translate(0,6)"><rect x="-44" y="-26" width="88" height="34" fill="#8a6b5a" stroke="${INK}" stroke-width="1.8"/>
+        ${[-36, -18, 14, 30].map((x, i) => `<rect x="${x}" y="${-48 - i % 2 * 10}" width="10" height="${24 + i % 2 * 10}" fill="#6b5a52" stroke="${INK}" stroke-width="1.4"/><path d="M${x + 5},${-50 - i % 2 * 10} q-8,-10 2,-20" fill="none" stroke="#5a5560" stroke-width="4" opacity=".5"/>`).join('')}
+        <circle cx="0" cy="-10" r="12" fill="#b87333" stroke="${INK}" stroke-width="1.6"/>${[0, 45, 90, 135].map((a) => `<path d="M0,-10 l${f(Math.cos(a * Math.PI / 180) * 15)},${f(Math.sin(a * Math.PI / 180) * 15)}" stroke="${INK}" stroke-width="2"/>`).join('')}
+        ${[-30, -10, 10, 30].map((x) => `<circle cx="${x}" cy="12" r="7" fill="#4a4a52" stroke="${INK}" stroke-width="1.4"/>`).join('')}
+        <path d="M54,6 l12,0 m-6,-6 l6,6 l-6,6" stroke="${INK}" stroke-width="1.6" fill="none"/></g>`;
+    },
+    malaisea() {
+      let s = `<path d="${blob(0, 10, 86, 40, .25)}" fill="#7f9a6a" opacity=".75" filter="url(#wash)"/>`;
+      for (let i = 0; i < 14; i++) { const x = -70 + rnd() * 140, y = -12 + rnd() * 44;
+        s += `<path d="M${f(x)},${f(y)} l-2,-12 M${f(x)},${f(y)} l2,-14 M${f(x)},${f(y)} l6,-10" stroke="#3f5a3a" stroke-width="1.4"/>`;
+        if (i % 3 === 0) s += `<ellipse cx="${f(x + 10)}" cy="${f(y + 4)}" rx="10" ry="3" fill="#4f7f86" opacity=".7"/>`; }
+      s += `<g transform="translate(8,-6)">${[-14, 0, 14].map((x, i) => `<path d="M${x - 7},10 L${x - 7},-6 L${x},${-14 - i * 3} L${x + 7},-6 L${x + 7},10Z" fill="#b9b2a0" stroke="${INK}" stroke-width="1.3"/>`).join('')}
+        <path d="M-2,-30 q-10,-10 0,-20 q10,-10 0,-20" fill="none" stroke="#9ed36a" stroke-width="3" opacity=".7"/></g>`;
+      return s;
+    },
+    hackonia() {
+      return `<path d="M60,-60 L50,-30 L64,-6 L46,20 L58,46 L44,70" fill="none" stroke="${INK}" stroke-width="7" stroke-linejoin="round"/>
+        <path d="M60,-60 L50,-30 L64,-6 L46,20 L58,46 L44,70" fill="none" stroke="#2b2233" stroke-width="2" transform="translate(5,0)"/>
+        ${D.tree(-30, -6, .9)}${D.tree(-10, 10, .8)}${D.tree(-44, 16, .7)}
+        <g transform="translate(8,-24)"><path d="M-12,14 L-12,0 L0,-10 L12,0 L12,14Z" fill="#d9a65a" stroke="${INK}" stroke-width="1.3"/><rect x="-3" y="4" width="6" height="10" fill="#6b4a2c"/></g>
+        <g transform="translate(-20,36)"><circle r="4" fill="#f1c9a0" stroke="${INK}" stroke-width="1"/><path d="M-4,-2 L0,-12 L4,-2Z" fill="#c2304f" stroke="${INK}" stroke-width=".8"/><path d="M-3,3 q3,6 6,0" fill="#fff" stroke="${INK}" stroke-width=".8"/></g>`;
+    },
+    impic() {
+      return D.mountains(6, 230, 96, '#a9b7c4') + `<g transform="translate(-60,-30)"><ellipse rx="9" ry="10" fill="#8a6b4c" stroke="${INK}" stroke-width="1.2"/>${[0, 1, 2, 3, 4, 5].map((i) => `<path d="M${-8 + i * 3},-8 l-2,-6" stroke="#8a6b4c" stroke-width="1.6"/>`).join('')}<circle cx="-3" cy="-2" r="1.5" fill="#fff"/><circle cx="3" cy="-2" r="1.5" fill="#fff"/></g>`;
+    },
+    nairland() {
+      return `<path d="${blob(0, 16, 80, 26, .2)}" fill="#d9b98a" opacity=".7" filter="url(#wash)"/>
+        <path d="M-40,24 C-30,-10 -12,-30 0,-30 C12,-30 30,-10 40,24Z" fill="#8a5a3c" stroke="${INK}" stroke-width="2"/>
+        <path d="M-12,-26 C-6,-34 6,-34 12,-26" fill="#e2503a" stroke="${INK}" stroke-width="1.4"/>
+        <path d="M-4,-34 q-12,-14 0,-26 q12,-12 2,-26" fill="none" stroke="#6a6470" stroke-width="5" opacity=".55" stroke-linecap="round"/>
+        <path d="M-20,0 q4,4 8,0 M8,6 q4,4 8,0" fill="none" stroke="${INK}" stroke-width="1"/>
+        <g transform="translate(52,8)"><ellipse rx="9" ry="6" fill="#3a3540"/><path d="M6,-2 l6,-2 M6,2 l6,2" stroke="#f1c9a0" stroke-width="1.4"/></g>`;
+    },
+    roaming() {
+      return `<path d="${blob(0, 0, 66, 30, .3)}" fill="#4a4048" stroke="${INK}" stroke-width="2"/>
+        <path d="${blob(-6, -8, 40, 16, .3, 10)}" fill="#6a5a62"/>
+        <g transform="translate(12,-28)"><ellipse rx="10" ry="16" fill="#7a6a5a" stroke="${INK}" stroke-width="1.4"/><circle cy="-6" r="6" fill="#fff8e6" stroke="${INK}" stroke-width="1.2"/><circle cy="-6" r="3" fill="#c2304f"/></g>
+        <path d="M-70,10 C-90,6 -100,18 -116,14" fill="none" stroke="#2f5d78" stroke-width="2" stroke-dasharray="4 5"/>
+        <path d="M-120,10 l6,4 l-6,4" fill="none" stroke="#2f5d78" stroke-width="2"/>${wavelets(-80, 34, 160)}`;
+    },
+  });
+
+  D.minis = D.miniship; D.molochsea = D.moloch;
+
+  // Scenery: hills, grass tufts, rivers, fish, gulls.
   function scenery() {
     let s = '';
-    const hills = [[330, 560], [620, 600], [880, 760], [340, 820], [600, 1010], [860, 960], [520, 1150], [300, 960], [660, 420], [840, 1080]];
-    hills.forEach(([x, y]) => { const w = 22 + rnd() * 16;
-      s += `<path d="M${f(x - w)},${y} Q${f(x)},${f(y - w * .9)} ${f(x + w)},${y}" fill="#e2c98d" stroke="${INK}" stroke-width="1.5"/>
-        <path d="M${f(x - w * .3)},${f(y - w * .5)} q4,6 2,14 M${f(x + w * .1)},${f(y - w * .55)} q4,6 2,14" stroke="${INK}" stroke-width=".8" opacity=".5" fill="none"/>`; });
-    for (let i = 0; i < 46; i++) { const x = 300 + rnd() * 620, y = 380 + rnd() * 780;
-      s += `<path d="M${f(x)},${f(y)} l-3,-7 M${f(x)},${f(y)} l0,-9 M${f(x)},${f(y)} l3,-7" stroke="#6f8f4a" stroke-width="1.2" opacity=".75"/>`; }
-    // rivers from the mountains to the sea
-    [[[500, 520], [520, 600], [470, 660], [500, 760], [440, 830], [330, 860], [270, 900]],
-     [[760, 590], [800, 680], [860, 700], [960, 700]]].forEach((r) => {
+    const hills = [[350, 610], [560, 760], [900, 640], [1080, 520], [620, 380], [260, 640], [1180, 470], [880, 330]];
+    hills.forEach(([x, y]) => { const w = 20 + rnd() * 14;
+      s += `<path d="M${f(x - w)},${y} Q${f(x)},${f(y - w * .9)} ${f(x + w)},${y}" fill="#e2c98d" stroke="${INK}" stroke-width="1.4"/>`; });
+    for (let i = 0; i < 70; i++) { const x = 200 + rnd() * 1000, y = 200 + rnd() * 600;
+      s += `<path d="M${f(x)},${f(y)} l-3,-7 M${f(x)},${f(y)} l0,-9 M${f(x)},${f(y)} l3,-7" stroke="#6f8f4a" stroke-width="1.1" opacity=".6"/>`; }
+    [[[600, 300], [580, 380], [620, 450], [560, 540], [600, 620], [560, 700], [600, 830]],
+     [[840, 300], [900, 360], [1000, 420], [1120, 430], [1250, 430]],
+     [[1100, 560], [1180, 640], [1250, 680]]].forEach((r) => {
       const d = smooth(r.map(([x, y]) => [x + jit(6), y + jit(6)]), false);
-      s += `<path d="${d}" fill="none" stroke="#5f9fc0" stroke-width="7" stroke-linecap="round" opacity=".8"/><path d="${d}" fill="none" stroke="${INK}" stroke-width="1" opacity=".5" stroke-dasharray="1 0"/>`; });
-    // fish and gulls
-    [[90, 230, 1], [420, 70, -1], [930, 560, -1], [60, 1010, 1], [220, 1110, 1], [960, 320, -1]].forEach(([x, y, d]) => {
+      s += `<path d="${d}" fill="none" stroke="#5f9fc0" stroke-width="6" stroke-linecap="round" opacity=".85"/>`; });
+    [[90, 230, 1], [560, 40, -1], [1350, 560, -1], [60, 980, 1], [1100, 940, 1], [1340, 330, -1], [220, 120, 1]].forEach(([x, y, d]) => {
       s += `<g transform="translate(${x},${y}) scale(${d},1)"><path d="M-10,0 C-4,-7 6,-7 10,0 C6,7 -4,7 -10,0Z M10,0 L17,-6 L17,6Z" fill="#f6a63a" stroke="${INK}" stroke-width="1.2"/><circle cx="-4" cy="-1" r="1.2" fill="${INK}"/></g>`; });
-    [[600, 60], [640, 90], [250, 160], [900, 450], [120, 920]].forEach(([x, y]) => {
+    [[640, 30], [680, 50], [250, 300], [1300, 420], [180, 880], [1200, 880]].forEach(([x, y]) => {
       s += `<path d="M${x - 10},${y} q5,-7 10,0 q5,-7 10,0" fill="none" stroke="${INK}" stroke-width="1.6" stroke-linecap="round"/>`; });
     return s;
   }
@@ -292,66 +375,95 @@ window.BBMap = (function () {
       <path d="${land}" fill="none" stroke="#b99a5c" stroke-width="22" opacity=".35" clip-path="url(#landclip)"/>
       <path d="${land}" fill="none" stroke="${INK}" stroke-width="16" stroke-dasharray="1 5" opacity=".35" clip-path="url(#landclip)"/>`;
   }
+  // Climate washes, clipped to the land.
+  function climates() {
+    const z = (cx, cy, rx, ry, c, o = .55) => `<path d="${blob(cx, cy, rx, ry, .25, 16)}" fill="${c}" opacity="${o}" filter="url(#wash)"/>`;
+    return `<g clip-path="url(#landclip)">
+      ${z(500, 170, 420, 110, '#eef4f6', .8)}${z(840, 260, 190, 110, '#6fa858')}${z(590, 260, 130, 90, '#9a8fb8', .4)}
+      ${z(760, 500, 230, 140, '#f2d48b', .85)}${z(1150, 600, 150, 110, '#7f9a6a', .5)}${z(780, 800, 260, 90, '#c9d4de', .5)}
+      ${z(320, 470, 160, 160, '#cfe39a', .45)}${z(1000, 760, 140, 80, '#d9b98a', .5)}${z(330, 760, 120, 90, '#9fcf6d', .45)}</g>`;
+  }
   // Bluebear's voyage, in life order, only as far as the reader has got.
-  const ROUTE = ['malmstrom', 'minis', 'hobgoblin', 'molochsea', 'rex', 'gourmet', 'demon', 'farm', 'academy', 'forest', 'hiatus', 'desert', 'tornado', 'head', 'atlantis', 'molochsea'];
+  const ROUTE = [['malmstrom', 1], ['minis', 1], ['hobgoblin', 2], ['molochsea', 3], ['rex', 3], ['gourmet', 4], ['demon', 5], ['farm', 5], ['academy', 6], ['forest', 7], ['desert', 9], ['tornado', 9], ['head', 11], ['atlantis', 12], ['molochsea', 13]];
   function voyage(progress) {
     const P = window.BB.PLACES, pts = [];
-    ROUTE.forEach((id, i) => { const p = P.find((q) => q.id === id), need = i === ROUTE.length - 1 ? 13 : p.life; if (need <= progress && pts.length === i) pts.push([p.x + jit(14), p.y + 40 + jit(10)]); });
+    for (const [id, life] of ROUTE) { if (life > progress) break; const p = P.find((q) => q.id === id); pts.push([p.x + jit(14), p.y + 44 + jit(10)]); }
     if (pts.length < 2) return '';
     const d = smooth(pts, false), end = pts[pts.length - 1];
-    return `<path d="${d}" fill="none" stroke="#fff8e6" stroke-width="7" stroke-linecap="round" opacity=".7"/>
+    return `<g class="voyage"><path d="${d}" fill="none" stroke="#fff8e6" stroke-width="7" stroke-linecap="round" opacity=".7"/>
       <path d="${d}" fill="none" stroke="#c2304f" stroke-width="3" stroke-dasharray="2 9" stroke-linecap="round"/>
-      <g transform="translate(${f(end[0])},${f(end[1])})"><path d="M-9,-9 L9,9 M9,-9 L-9,9" stroke="#c2304f" stroke-width="4" stroke-linecap="round"/></g>`;
+      <g transform="translate(${f(end[0])},${f(end[1])})"><path d="M-9,-9 L9,9 M9,-9 L-9,9" stroke="#c2304f" stroke-width="4" stroke-linecap="round"/></g></g>`;
   }
 
-  // Build the full SVG for a given reading progress.
+  const SCALE = { malmstrom: .9, molochsea: .7, rex: .75, gourmet: .75, hobgoblin: .8, academy: .75, forest: .9, desert: 1, tornado: .7, head: .55, atlantis: .75, demon: .7, farm: .8, hiatus: .7, minis: .9 };
+  const W2 = 1400, H2 = 1000;
+
   function render(progress) {
-    seed = 7;
+    seed = 11;
     const P = window.BB.PLACES;
-    const doodle = {
-      malmstrom: D.malmstrom(), minis: D.miniship(), hobgoblin: D.hobgoblin(), molochsea: D.moloch(), rex: D.rex(),
-      gourmet: D.gourmet(), demon: D.demon(), farm: D.farm(), academy: D.academy(), forest: D.forest(), hiatus: D.hiatus(),
-      desert: D.desert(), tornado: D.tornado(), head: D.head(), atlantis: D.atlantis(),
-    };
-    const land = coast([[300, 360], [420, 330], [560, 352], [700, 330], [860, 370], [950, 470], [940, 620], [970, 760],
-      [920, 900], [940, 1020], [860, 1150], [700, 1190], [560, 1170], [420, 1200], [300, 1150], [260, 1020], [300, 900],
-      [270, 780], [300, 640], [260, 520]], 3, 60);
+    const land = coast([[250, 220], [380, 170], [560, 150], [720, 140], [880, 160], [1020, 190], [1150, 210], [1240, 230], [1200, 300],
+      [1240, 380], [1290, 470], [1270, 580], [1230, 680], [1130, 720], [1060, 800], [980, 840], [900, 830], [820, 860], [700, 860],
+      [580, 840], [470, 860], [390, 830], [300, 840], [230, 790], [200, 700], [240, 620], [190, 560], [230, 480], [170, 430],
+      [120, 360], [70, 300], [110, 250], [180, 270]], 3, 46);
+    const isle = (cx, cy, rx, ry) => `<path d="${blob(cx, cy, rx, ry, .3)}" fill="#ecd9a8" stroke="${INK}" stroke-width="2"/>`;
 
     let places = '';
-    P.forEach((p, i) => {
-      const locked = p.life > progress;
-      places += `<g class="place${locked ? ' locked' : ''}" data-id="${p.id}" tabindex="0" role="button" aria-label="${locked ? 'Hidden place, life ' + p.life : p.name}">
-        <g class="art" filter="url(#ink)" transform="translate(${p.x},${p.y})">${doodle[p.id]}</g>
-        ${locked ? fog(p.x, p.y, i) : `<text x="${p.x}" y="${p.y + (['desert', 'forest'].includes(p.id) ? 116 : p.id === 'academy' ? 50 : 74)}" text-anchor="middle" class="lbl plabel">${p.name}</text>`}
-        <circle cx="${p.x}" cy="${p.y}" r="70" fill="transparent"/></g>`;
+    P.forEach((p) => {
+      const k = SCALE[p.id] || .75, off = { desert: 108, forest: 96, impic: 40, academy: 44, malaisea: 62, hel: 40 }[p.id] || 56;
+      places += `<g class="place" data-id="${p.id}" tabindex="0" role="button" aria-label="${p.name}">
+        <g class="art" filter="url(#ink)" transform="translate(${p.x},${p.y}) scale(${k})">${D[p.id]()}</g>
+        <text x="${p.x}" y="${p.y + off}" text-anchor="middle" class="lbl plabel">${p.name}</text>
+        <circle cx="${p.x}" cy="${p.y}" r="52" fill="transparent"/></g>`;
     });
 
-    return `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" class="map" role="img" aria-label="Hand-drawn map of Zamonia">
+    return `<svg viewBox="0 0 ${W2} ${H2}" xmlns="http://www.w3.org/2000/svg" class="map" role="img" aria-label="Hand-drawn map of Zamonia">
       <defs>
         <filter id="wash" x="-20%" y="-20%" width="140%" height="140%"><feTurbulence type="fractalNoise" baseFrequency=".035" numOctaves="3" seed="3"/><feDisplacementMap in="SourceGraphic" scale="14"/><feGaussianBlur stdDeviation="1.2"/></filter>
         <filter id="ink"><feTurbulence type="fractalNoise" baseFrequency=".06" numOctaves="2" seed="5"/><feDisplacementMap in="SourceGraphic" scale="2.4"/></filter>
         <filter id="cloud" x="-30%" y="-30%" width="160%" height="160%"><feTurbulence type="fractalNoise" baseFrequency=".04" numOctaves="3" seed="9"/><feDisplacementMap in="SourceGraphic" scale="18"/><feGaussianBlur stdDeviation="1.5"/></filter>
         <filter id="paper"><feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" seed="1"/><feColorMatrix values="0 0 0 0 .45  0 0 0 0 .35  0 0 0 0 .2  0 0 0 .09 0"/></filter>
         <radialGradient id="sea" cx="50%" cy="45%" r="75%"><stop offset="0" stop-color="#b9dde6"/><stop offset=".7" stop-color="#8fc0d2"/><stop offset="1" stop-color="#6c9fb8"/></radialGradient>
-        <radialGradient id="landg" cx="50%" cy="45%" r="65%"><stop offset="0" stop-color="#f7ebc6"/><stop offset="1" stop-color="#e8d3a0"/></radialGradient>
+        <radialGradient id="landg" cx="50%" cy="50%" r="65%"><stop offset="0" stop-color="#f7ebc6"/><stop offset="1" stop-color="#e8d3a0"/></radialGradient>
       </defs>
-      <rect width="${W}" height="${H}" fill="url(#sea)"/>
-      <g filter="url(#ink)">${seaTexture()}</g>
+      <rect width="${W2}" height="${H2}" fill="url(#sea)"/>
+      <g filter="url(#ink)">${(() => { let t = ''; for (let i = 0; i < 120; i++) { const x = rnd() * W2, y = rnd() * H2; t += `<path d="M${f(x)},${f(y)} q6,-6 12,0 q6,6 12,0" fill="none" stroke="#2f5d78" stroke-width="1.1" opacity=".35"/>`; } return t; })()}</g>
+      ${isle(90, 560, 70, 44)}${isle(330, 920, 80, 50)}
       <path d="${land}" fill="#2f5d78" opacity=".25" transform="translate(8,10)"/>
       <path d="${land}" fill="url(#landg)" stroke="${INK}" stroke-width="3" filter="url(#ink)"/>
-      <path d="${land}" fill="none" stroke="#2f5d78" stroke-width="10" opacity=".18" transform="scale(1.012) translate(-6,-6)"/>
-      ${hatching(land)}<g filter="url(#ink)">${scenery()}</g>
-      <text x="660" y="1000" text-anchor="middle" class="lbl region" font-size="58" transform="rotate(-10 660 1000)">Z A M O N I A</text>
-      <text x="200" y="300" text-anchor="middle" class="lbl region" font-size="26" transform="rotate(-6 200 300)">North Zamonian Sea</text>
-      ${seaMonster()}${compass()}
-      <g class="cartouche" transform="translate(40,1150)"><path d="${blob(150, 50, 160, 56, .06, 18)}" fill="#fff8e6" stroke="${INK}" stroke-width="2"/>
-        <text x="150" y="40" text-anchor="middle" class="lbl" font-size="22">Zamonia &amp; Environs</text>
-        <text x="150" y="66" text-anchor="middle" class="lbl" font-size="14">as a bluebear remembers it</text>
-        <text x="150" y="86" text-anchor="middle" class="lbl" font-size="11">fan sketch after Walter Moers, not to scale</text></g>
+      ${hatching(land)}${climates()}<g filter="url(#ink)">${scenery()}</g>
+      <text x="860" y="700" text-anchor="middle" class="lbl region" font-size="50" transform="rotate(-4 860 700)">Z A M O N I A</text>
+      <text x="40" y="200" class="lbl region" font-size="24" transform="rotate(-6 40 200)">North Zamonian Sea</text>
+      <text x="1050" y="960" class="lbl region" font-size="24">Zamonian Sea</text>
+      ${[['North', 700, 205], ['West', 205, 450], ['East', 1240, 520], ['South', 640, 845]].map(([t, x, y]) => `<text x="${x}" y="${y}" text-anchor="middle" class="lbl compasslbl" font-size="15">${t}</text>`).join('')}
+      <g transform="translate(1310,880) scale(.8)">${compass().replace('translate(880,1190)', 'translate(0,0)')}</g>
+      <g transform="translate(1270,960) scale(.7)">${''}</g>
       ${voyage(progress)}${places}
-      <rect width="${W}" height="${H}" filter="url(#paper)" pointer-events="none"/>
+      <g class="cartouche" transform="translate(20,20)"><path d="${blob(140, 46, 150, 50, .06, 18)}" fill="#fff8e6" stroke="${INK}" stroke-width="2"/>
+        <text x="140" y="38" text-anchor="middle" class="lbl" font-size="22">Zamonia &amp; Environs</text>
+        <text x="140" y="60" text-anchor="middle" class="lbl" font-size="12">a fan sketch after Walter Moers</text>
+        <text x="140" y="78" text-anchor="middle" class="lbl" font-size="11">positions approximate, not to scale</text></g>
+      <rect width="${W2}" height="${H2}" filter="url(#paper)" pointer-events="none"/>
     </svg>`;
   }
 
-  return { render };
+  // Zamonia in the world: a rough sketch after Moers' own world map.
+  function world() {
+    seed = 23;
+    const shapes = { 'Zamonia': [330, 235, 95, 50], 'North America': [170, 150, 120, 90], 'South America': [260, 400, 70, 110], 'Eurasia': [750, 150, 225, 95],
+      'Africa': [545, 320, 82, 100], 'Australia': [900, 430, 70, 45], 'Greenland': [300, 40, 80, 26], 'Lesser Trollia': [430, 85, 40, 34],
+      'Greater Trollia': [480, 115, 30, 52], 'Murkia': [400, 330, 60, 40], 'Cataclysmia': [470, 450, 110, 70], 'Uria': [70, 380, 60, 90],
+      'Pernia': [90, 520, 70, 34], 'Yhôll': [740, 420, 100, 90], 'Zomeia': [620, 470, 34, 50], 'Fridgia': [900, 50, 100, 30],
+      'Unland': [900, 560, 90, 40], 'Antarchæa': [500, 570, 260, 26] };
+    let s = '';
+    window.BB.WORLD.forEach((c) => { const [x, y, rx, ry] = shapes[c.name];
+      s += `<path d="${blob(x, y, rx, ry, .22, 16)}" fill="${c.home ? '#f2d48b' : c.lost ? '#e9dcc0' : '#d8e6c4'}" stroke="${INK}" stroke-width="${c.home ? 3 : 1.6}" ${c.lost && !c.home ? 'stroke-dasharray="6 4"' : ''}/>
+        <text x="${x}" y="${y + 6}" text-anchor="middle" class="lbl" font-size="${c.home ? 26 : 17}" ${c.lost ? 'font-style="italic"' : ''}>${c.name}</text>`; });
+    return `<svg viewBox="0 0 1000 620" class="map" role="img" aria-label="Zamonia in relation to the world">
+      <rect width="1000" height="620" fill="#9fc9d8"/>${s}
+      <g transform="translate(414,214)"><circle r="7" fill="#c2304f" stroke="${INK}" stroke-width="1.5"/><text x="12" y="-6" class="lbl" font-size="16">Atlantis</text></g>
+      <g transform="translate(20,590)"><rect width="16" height="12" fill="#e9dcc0" stroke="${INK}" stroke-dasharray="4 3"/><text x="24" y="11" class="lbl" font-size="15">dashed = lost continents (sank, or never existed)</text></g>
+    </svg>`;
+  }
+
+  return { render, world };
 })();

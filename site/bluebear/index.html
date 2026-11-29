@@ -107,6 +107,16 @@
   .map .place.locked .art { opacity: .12; }
   .map .fog { fill: #f4f1ea; opacity: .95; }
   .map .fogq { fill: #8a8090; }
+  .mapwrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .mapwrap > .map { min-width: 900px; }
+  .mapwrap.world > .map { min-width: 620px; }
+  .hint { margin: 6px 0 0; }
+  .sub2 { font: 400 24px/1.2 var(--hand); margin: 16px 0 6px; }
+  .pindex h4 { margin: 12px 0 4px; font: 400 19px/1 var(--hand); color: var(--red); }
+  .pindex button { font: 16px/1.2 var(--fell); margin: 3px 4px 3px 0; padding: 6px 9px; border: 1.5px solid var(--ink); border-radius: 14px; background: #fff8e6; cursor: pointer; color: var(--ink); }
+  .map .compasslbl { fill: rgba(43, 34, 51, .45); letter-spacing: .2em; text-transform: uppercase; }
+  .resources ul { margin: 8px 0 0; padding-left: 20px; } .resources li { margin: 6px 0; }
+  .pop .book { font-style: italic; color: var(--muted); font-size: 14px; }
   .pop { position: fixed; left: 50%; bottom: calc(14px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); width: min(560px, calc(100% - 24px));
     background: var(--paper); border: 2px solid var(--ink); border-radius: 12px; padding: 14px 16px; box-shadow: 0 10px 30px rgba(0, 0, 0, .45); z-index: 5; }
   .pop[hidden] { display: none; }
@@ -213,8 +223,29 @@
       <button class="back" data-go="home">&larr; Back to the logbook</button>
       <div class="paper">
         <h2>Zamonia &amp; Environs</h2>
-        <p class="credit-line">A fan's sketch of Walter Moers' continent. Not his map (the real one is in the book). Tap a place; fogged places come later in your reading.</p>
+        <p class="credit-line">A fan's sketch of Walter Moers' continent, with places from the Bluebear book and from his other Zamonia novels. Positions are approximate. Tap any place. The red dotted line is Bluebear's voyage, drawn only as far as you've read.</p>
         <div class="mapwrap" id="mapwrap"></div>
+        <p class="small hint">Drag sideways to explore, or pinch to zoom.</p>
+        <h3 class="sub2">Places by region</h3>
+        <div id="placeIndex" class="pindex"></div>
+      </div>
+      <div class="paper">
+        <h2>Zamonia in the world</h2>
+        <p class="credit-line">Sketched after Moers' own map, "Zamonia in relation to the world". Zamonia sat between North America and Africa/Eurasia, with Atlantis on its north-eastern tip, long before the great sinking.</p>
+        <div class="mapwrap world" id="worldwrap"></div>
+      </div>
+      <div class="paper resources">
+        <h2>Real maps &amp; Moers' own resources</h2>
+        <ul>
+          <li><a href="https://www.zamonien.de/" target="_blank" rel="noopener">zamonien.de</a>: Walter Moers' official Zamonia site (German).</li>
+          <li><a href="http://www.nachtschule.de/" target="_blank" rel="noopener">nachtschule.de</a>: the Nocturnal Academy site, listed on Wikipedia as an official Bluebear link (German; may be offline).</li>
+          <li><a href="https://zamonia.fandom.com/wiki/Zamonia" target="_blank" rel="noopener">Zamonia Wiki: Zamonia</a>: fan wiki page with Moers' "Charta Zamonia" and his world map.</li>
+          <li><a href="https://zamonia.fandom.com/wiki/Category:Locations" target="_blank" rel="noopener">Zamonia Wiki: all locations</a>: every place across the novels.</li>
+          <li><a href="https://zamonia.fandom.com/wiki/Captain_Bluebear" target="_blank" rel="noopener">Zamonia Wiki: Captain Bluebear</a> (contains spoilers for every life).</li>
+          <li><a href="https://en.wikipedia.org/wiki/The_13%C2%BD_Lives_of_Captain_Bluebear" target="_blank" rel="noopener">Wikipedia: The 13&frac12; Lives of Captain Bluebear</a> (full plot spoilers).</li>
+          <li><a href="https://en.wikipedia.org/wiki/Walter_Moers" target="_blank" rel="noopener">Wikipedia: Walter Moers</a>, with the rest of the Zamonia series.</li>
+        </ul>
+        <p class="small">The wiki and Wikipedia links spoil the plot. Finish the book first if you want to be surprised.</p>
       </div>
     </section>
 
@@ -308,17 +339,20 @@
   // ---------- map ----------
   function renderMap() {
     $('#mapwrap').innerHTML = window.BBMap.render(progress);
+    if (!$('#worldwrap').innerHTML) $('#worldwrap').innerHTML = window.BBMap.world();
+    const regions = ['North', 'West', 'Centre', 'East', 'South', 'Seas'];
+    $('#placeIndex').innerHTML = regions.map((r) => `<h4>${r}</h4>` + PLACES.filter((p) => p.region === r).map((p) => `<button data-place="${p.id}">${esc(p.name)}</button>`).join('')).join('');
   }
   function openPlace(id) {
     const p = PLACES.find((x) => x.id === id); if (!p) return;
-    const [kind, ref] = p.link.split(':');
+    const [kind, ref] = (p.link || ':').split(':');
     const more = `<button class="btn alt" data-jump="${kind}:${esc(ref)}">Read more in the ${kind === 'e' ? 'Encyclopedia' : 'Glossary'}</button>`;
-    const body = `<h3>${esc(p.name)}</h3><p class="small">Life ${lifeName(p.life)}: ${esc(LIVES.find((l) => l.n === p.life).title)}</p><p>${esc(p.text)}</p>${more}`;
-    $('#popBody').innerHTML = p.life > progress ? `<h3>Somewhere in the fog…</h3><p>You reach this place in life ${lifeName(p.life)}.</p>${spoiler(body, p.life)}` : body;
+    $('#popBody').innerHTML = `<h3>${esc(p.name)}</h3><p class="small">${esc(p.kind)} &middot; ${esc(p.region)}</p><p>${esc(p.text)}</p><p class="book">From Walter Moers' <i>${esc(p.book)}</i></p>${p.link ? more : ''}`;
     $('#pop').hidden = false;
   }
   $('#mapwrap').addEventListener('click', (e) => { const g = e.target.closest('.place'); if (g) openPlace(g.dataset.id); });
   $('#mapwrap').addEventListener('keydown', (e) => { const g = e.target.closest('.place'); if (g && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openPlace(g.dataset.id); } });
+  $('#placeIndex').addEventListener('click', (e) => { const b = e.target.closest('[data-place]'); if (b) openPlace(b.dataset.place); });
   $('#pop .x').addEventListener('click', () => { $('#pop').hidden = true; });
   $('#pop').addEventListener('click', (e) => {
     const j = e.target.closest('[data-jump]'); if (!j) return;
