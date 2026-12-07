@@ -36,6 +36,7 @@ export const ICONS = {
   trace: "<circle cx=\"19\" cy=\"5\" r=\"2\" /> <circle cx=\"5\" cy=\"19\" r=\"2\" /> <path d=\"M5 17A12 12 0 0 1 17 5\" />",
   mass: "<path d=\"M12 3v18\" /> <path d=\"m19 8 3 8a5 5 0 0 1-6 0zV7\" /> <path d=\"M3 7h1a17 17 0 0 0 8-2 17 17 0 0 0 8 2h1\" /> <path d=\"m5 8 3 8a5 5 0 0 1-6 0zV7\" /> <path d=\"M7 21h10\" />",
   track: "<path d=\"M11 19H5v-6\" /> <path d=\"M13 5h6v6\" /> <path d=\"M19 5 5 19\" />",
+  body: "<path d=\"M10 5a2 2 0 1 0 4 0a2 2 0 1 0 -4 0\" /> <path d=\"M17 8a2 2 0 1 0 4 0a2 2 0 1 0 -4 0\" /> <path d=\"M3 11a2 2 0 1 0 4 0a2 2 0 1 0 -4 0\" /> <path d=\"M13 19a2 2 0 1 0 4 0a2 2 0 1 0 -4 0\" /> <path d=\"M6.5 9.5l3.5 -3\" /> <path d=\"M14 5.5l3 1.5\" /> <path d=\"M18.5 10l-2.5 7\" /> <path d=\"M13.5 17.5l-7 -5\" />",
   undo: "<path d=\"M9 14 4 9l5-5\" /> <path d=\"M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5 5.5 5.5 0 0 1-5.5 5.5H11\" />",
   redo: "<path d=\"m15 14 5-5-5-5\" /> <path d=\"M20 9H9.5A5.5 5.5 0 0 0 4 14.5 5.5 5.5 0 0 0 9.5 20H13\" />",
   rod: "<path d=\"M6.5 17.5l11-11\"/><circle cx=\"5\" cy=\"19\" r=\"2\"/><circle cx=\"19\" cy=\"5\" r=\"2\"/>",
@@ -54,6 +55,7 @@ export const ICONS = {
   material: "<rect x=\"3\" y=\"3\" width=\"8\" height=\"8\"/><rect x=\"13\" y=\"3\" width=\"8\" height=\"8\" fill=\"currentColor\"/><rect x=\"3\" y=\"13\" width=\"8\" height=\"8\" fill=\"currentColor\"/><rect x=\"13\" y=\"13\" width=\"8\" height=\"8\"/>",
   band: "<path d=\"M4 8c0-2 3-3 8-3s8 1 8 3-3 3-8 3-8-1-8-3z\"/><path d=\"M4 16c0-2 3-3 8-3s8 1 8 3-3 3-8 3-8-1-8-3z\"/>",
   latch: "<path d=\"M5 4v16M5 8h8l3 3-3 3H5\"/><circle cx=\"18\" cy=\"18\" r=\"2\"/>",
+  limit: "<path d=\"M4 6v12M20 6v12\"/><path d=\"M8 12h8\" stroke-dasharray=\"2 3\"/><path d=\"M7 9l-3 3 3 3M17 9l3 3-3 3\"/>",
   ground: "<path d=\"M3 13h18M5 18l3-5M10 18l3-5M15 18l3-5\"/>",
 };
 export const icon = (name, size = 20) => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ''}</svg>`;

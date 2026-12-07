@@ -14,7 +14,7 @@
 // split into spans there, each with its own tension, and turning the wheel
 // pays rope from one span to the next.
 
-import { LINK_TYPES, BANDS, RUBBER_G, BAND_BREAK } from './parts.js';
+import { LINK_TYPES, BANDS, RUBBER_G, BAND_BREAK, KMASS } from './parts.js';
 import { MATERIALS, muOf, nodeMat } from './materials.js';
 
 export const G = 9.81;
@@ -90,6 +90,7 @@ export function ropeTensions(m, link) {
 // rope reports its tightest span.
 export function linkForce(m, link) {
   if (link.type === 'rope') return Math.max(0, ...ropeTensions(m, link).map((s) => s.T));
+  if (LINK_TYPES[link.type].stop) { const L = linkLength(m, link), hi = link.max ?? link.rest, lo = link.min ?? 0; return L > hi ? keff(link) * (L - hi) : L < lo ? keff(link) * (L - lo) : 0; }
   const stretch = linkLength(m, link) - link.rest;
   if (LINK_TYPES[link.type].band) { const lam = 1 + stretch / link.rest; return lam > 1 ? bandA(link) * (lam - 1 / (lam * lam)) : 0; }
   if (LINK_TYPES[link.type].tensionOnly && stretch < 0) return 0;
@@ -103,6 +104,7 @@ export function energy(m) {
   for (const l of m.links) {
     if (l.hidden || l.bone) continue;
     if (l.type === 'rope') { const rs = spanRests(m, l); l.spans.forEach((s, k) => { const x = spanLen(m, l, s) - rs[k]; if (x > 0) stored += 0.5 * kFor(l, s.rest) * x * x; }); continue; }
+    if (LINK_TYPES[l.type].stop) { const F = linkForce(m, l); stored += 0.5 * F * F / keff(l); continue; }
     const x = linkLength(m, l) - l.rest;
     if (LINK_TYPES[l.type].band) { const lam = 1 + x / l.rest; if (lam > 1) stored += bandA(l) * l.rest * (lam * lam / 2 + 1 / lam - 1.5); }
     else if (!(LINK_TYPES[l.type].tensionOnly && x < 0)) stored += 0.5 * keff(l) * x * x;
@@ -187,7 +189,7 @@ export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic 
       continue;
     }
     let F = linkForce(m, link);
-    if (dynamic && !(LINK_TYPES[link.type].tensionOnly && F === 0)) F += 0.6 * Math.sqrt(keff(link) * mminOf(P) / scale) * rate(P, 0, P.length - 1);
+    if (dynamic && !((LINK_TYPES[link.type].tensionOnly || LINK_TYPES[link.type].stop) && F === 0)) F += 0.6 * Math.sqrt(keff(link) * mminOf(P) / scale) * rate(P, 0, P.length - 1);
     const limit = link.breakAt ?? LINK_TYPES[link.type].breakAt;
     if (dynamic && limit && Math.abs(F) > limit) { broken.push(li); continue; }
     if (dynamic && LINK_TYPES[link.type].band && linkLength(m, link) > BAND_BREAK * link.rest) { broken.push(li); continue; }
@@ -252,13 +254,16 @@ export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic 
   for (let i = 0; i < N; i++) if (nodes[i].r > 0 && !(!dynamic && nodes[i].prop)) cols.push(i);
   const walking = (p) => p.fig && figs[p.fig] && figs[p.fig].walk && !figs[p.fig].ko;
   function contact(i, nx, ny, pen, other, mu) {
-    const p = nodes[i], mi = massOf(p);
+    const p = nodes[i], mi = p.em ?? massOf(p); // a solid's corner hits with its share of the body
+    // softer for light parts (see KMASS): the lightest node in the touch sets it
+    const touched = other?.seg ? [other.seg[0], other.seg[1]] : other?.node != null ? [other.node] : [];
+    const Kc = Math.min(CONTACT_K, KMASS * Math.min(massOf(p), ...touched.map((j) => massOf(nodes[j]))));
     p.cmu = Math.max(p.cmu || 0, mu);
     let ox = 0, oy = 0;
     if (other?.seg) { const [a, b, t] = other.seg; ox = (1 - t) * (nodes[a].vx || 0) + t * (nodes[b].vx || 0); oy = (1 - t) * (nodes[a].vy || 0) + t * (nodes[b].vy || 0); }
     else if (other?.node != null) { const q = nodes[other.node]; ox = q.vx || 0; oy = q.vy || 0; if (q.wheel) { ox += q.wheel.w * q.r * ny; oy -= q.wheel.w * q.r * nx; } }
     const rvx = (p.vx || 0) - ox, rvy = (p.vy || 0) - oy, vn = rvx * nx + rvy * ny;
-    const Fn = Math.max(0, CONTACT_K * pen - 1.2 * Math.sqrt(CONTACT_K * mi / scale) * vn);
+    const Fn = Math.max(0, Kc * pen - 1.2 * Math.sqrt(Kc * mi / scale) * vn);
     const tx = -ny, ty = nx;
     let vt = rvx * tx + rvy * ty, meff = mi;
     if (p.wheel) { vt -= p.wheel.w * p.r; meff = 1 / (1 / mi + p.r ** 2 / inertiaOf(p)); }
@@ -282,16 +287,19 @@ export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic 
       if (a === i || b === i) continue;
       const A = nodes[a], B = nodes[b];
       if (p.fig && (A.fig === p.fig || B.fig === p.fig)) continue;
+      if (p.body && A.body === p.body) continue; // a solid doesn't hit itself
       if (A.on?.hub === i || B.on?.hub === i) continue; // a wheel's own crank rods
       const dx = B.x - A.x, dy = B.y - A.y, L2 = dx * dx + dy * dy || 1e-9;
       const t = Math.max(0, Math.min(1, ((p.x - A.x) * dx + (p.y - A.y) * dy) / L2));
       const cx = A.x + t * dx, cy = A.y + t * dy, ex = p.x - cx, ey = p.y - cy, d = Math.hypot(ex, ey);
-      if (d < p.r + THICK && d > 1e-6) contact(i, ex / d, ey / d, p.r + THICK - d, { seg: [a, b, t] }, muOf(nodeMat(p), link.mat || LINK_TYPES[link.type].mat));
+      const th = LINK_TYPES[link.type].half ?? THICK;
+      if (d < p.r + th && d > 1e-6) contact(i, ex / d, ey / d, p.r + th - d, { seg: [a, b, t] }, muOf(nodeMat(p), link.mat || LINK_TYPES[link.type].mat));
     }
   }
   for (let a = 0; a < cols.length; a++) for (let b = a + 1; b < cols.length; b++) {
     const i = cols[a], j = cols[b], p = nodes[i], q = nodes[j];
     if (p.fig && p.fig === q.fig) continue;
+    if (p.body && p.body === q.body) continue;
     if (p.on?.hub === j || q.on?.hub === i) continue;
     const dx = p.x - q.x, dy = p.y - q.y, d = Math.hypot(dx, dy);
     if (d >= p.r + q.r || d < 1e-6) continue;
@@ -364,6 +372,6 @@ export function stableDt(m, scale = 1) {
     const mm = Math.min(...l.path.map((j) => m.nodes[j]?.on ? NODE_MASS : massOf(m.nodes[j] || {})));
     r = Math.min(r, mm / (k * 2));
   }
-  for (const p of m.nodes) if (p.r > 0) r = Math.min(r, massOf(p) / (CONTACT_K * 2));
+  for (const p of m.nodes) if (p.r > 0) r = Math.min(r, massOf(p) / (Math.min(CONTACT_K, KMASS * massOf(p)) * 2));
   return 0.4 * Math.sqrt(r / scale);
 }

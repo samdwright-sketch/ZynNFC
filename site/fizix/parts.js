@@ -11,6 +11,8 @@
 // Links can carry breakAt (N): past that, in Play, they snap.
 // Units: 1 grid square = 1 cm, forces in N, masses in kg (g = 9.81).
 
+import { MATERIALS } from './materials.js';
+
 // Office band sizes: flat length L (cm), width w and thickness t (mm).
 export const BANDS = {
   '16': { L: 6.35, w: 1.59, t: 0.76 }, '19': { L: 8.9, w: 1.59, t: 0.76 }, '32': { L: 7.6, w: 3.2, t: 0.76 },
@@ -35,6 +37,11 @@ export const LINK_TYPES = {
   // station further back pre-stretches it. Force follows rubber, not Hooke.
   band:    { label: 'Band',    k: 40, tensionOnly: true, band: true, color: '#ffb347', width: 1.5 },
   cable:   { label: 'Cable',   k: 8000, tensionOnly: true, color: '#c9d1d9', width: 1.5, breakAt: 2000, mat: 'steel' },
+  // A limit, not a member: nothing until stretched past max (its drawn length) or
+  // squeezed under min. Hinge stops, slack straps, chains, end-of-travel bumpers.
+  limit:   { label: 'Stop',    k: 4000, stop: true, color: '#ff8c42', width: 1.2, dash: [2, 4] },
+  // The edges of a solid body (see solid()). half: collision half-thickness, cm.
+  hull:    { label: 'Body edge', k: 2000, rigid: true, color: '#c9b8ff', width: 1.5, half: 0.05, mat: 'pla', noTool: true },
 };
 LINK_TYPES.rod.rigid = true;
 
@@ -57,6 +64,8 @@ export const TOOLS = [
     { id: 'band', tip: 'Rubber band\nTap pegs in order; middle ones are pulleys.\nReal rubber curve. Right-click: size, loops.\nRest length is the band\'s own, so where you anchor it sets the pre-stretch.' },
     { id: 'elastic', key: 'e', tip: 'Elastic · E\nStretchy, pulls only.' },
     { id: 'spring', key: 's', tip: 'Spring · S\nPushes and pulls.' },
+    { id: 'limit', tip: 'Stop\nA limit, not a member: slack until pulled past its drawn length.\nRight-click to set a shortest length too, for a hinge that swings between two stops.' },
+    { id: 'body', tip: 'Solid\nTap corners, tap the first again (or Enter) to close.\nA rigid shape that tumbles, stacks and snags: a bolt, a candy, a gate.\nMass from its area, 1 cm deep, in its material. Right-click to change.' },
   ],
   [
     { id: 'pin', key: 'p', tip: 'Pivot · P\nFixed pin. Shows its reaction.' },
@@ -114,6 +123,43 @@ export function stickman(m, x, y, walk = 0, size = 1) {
 }
 export const anvil = (m, x, y) => m.n(x, y, { r: 3, mass: 30, shape: 'anvil', prop: true });
 export const boulder = (m, x, y) => m.n(x, y, { r: 6, mass: 60, shape: 'boulder', prop: true, wheel: { R: 6, ang: 0, w: 0 } });
+// A solid body: corners joined by stiff edges that collide, braced through a
+// core node. The core carries 2/3 of the mass so it turns like a plate
+// (a rectangle's inertia comes out m(w^2+h^2)/12). Edges are stiff for the
+// mass they carry, about as stiff as a contact, so a 1 g part doesn't
+// force a tiny step. em: the share of the whole body a corner brings to a
+// contact, so a light corner still lands with the body's weight behind it.
+// depth: cm into the screen, for the mass.
+export const BODY_K = 2000; // N per cm, any edge length
+// Stiffness per kg for light things: contacts and edges on a part under a few
+// grams get K = KMASS x mass (a 0.06 g corner: 120 N/cm, still rigid under
+// its own weight), so the step stays near 20 us instead of shrinking with it.
+export const KMASS = 2e6;
+export function solid(m, pts, o = {}) {
+  const { mat = 'pla', depth = 1, kg } = o;
+  let n = 0; while (m.nodes.some((p) => p.body === 'b' + n)) n++;
+  const id = 'b' + n;
+  let A = 0, cx = 0, cy = 0;
+  pts.forEach(([x0, y0], i) => { const [x1, y1] = pts[(i + 1) % pts.length], c = x0 * y1 - x1 * y0; A += c; cx += (x0 + x1) * c; cy += (y0 + y1) * c; });
+  A /= 2; cx /= 6 * A; cy /= 6 * A;
+  const mass = kg ?? Math.max(1e-4, Math.abs(A) * depth * MATERIALS[mat].rho / 1000);
+  const v = pts.map(([x, y]) => m.n(x, y, { body: id, group: id, r: 0.1, kg: mass / 3 / pts.length, em: mass / pts.length, mat }));
+  const core = m.n(cx, cy, { body: id, group: id, core: true, kg: mass * 2 / 3 });
+  const K = Math.min(BODY_K, KMASS * mass / 3 / pts.length);
+  const k = (a, b) => +(K * Math.hypot(m.nodes[a].x - m.nodes[b].x, m.nodes[a].y - m.nodes[b].y) / 10).toFixed(2);
+  v.forEach((a, i) => { const b = v[(i + 1) % v.length]; m.l('hull', [a, b], { body: id, k: k(a, b), ...(mat !== 'pla' ? { mat } : {}) }); });
+  for (let i = 0; i < v.length; i++) for (let j = i + 2; j < v.length; j++) if (!(i === 0 && j === v.length - 1)) m.l('hull', [v[i], v[j]], { body: id, hidden: true, ghost: true, k: k(v[i], v[j]) });
+  for (const a of v) m.l('hull', [a, core], { body: id, hidden: true, ghost: true, k: k(a, core) });
+  return { id, corners: v, core };
+}
+// Shapes for solid(), centred on 0,0, pointing +x.
+export const SHAPES = {
+  box: (w, h) => [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]],
+  bolt: (L, d) => [[-L / 2, -d / 2], [L / 2 - d, -d / 2], [L / 2, 0], [L / 2 - d, d / 2], [-L / 2, d / 2]],
+  disc: (r, n = 8) => Array.from({ length: n }, (_, i) => [r * Math.cos(2 * Math.PI * i / n), r * Math.sin(2 * Math.PI * i / n)]),
+};
+const at = (pts, x, y, deg = 0) => { const a = deg * Math.PI / 180; return pts.map(([u, w]) => [x + u * Math.cos(a) - w * Math.sin(a), y + u * Math.sin(a) + w * Math.cos(a)]); };
+
 // A wheel on a hub node. solid: it collides and rolls; gears and pulleys don't.
 export function wheel(m, x, y, R, o = {}) {
   const { gear = false, solid = !gear && !o.pin, mass = 1, motor = 0, rpm, tmax, fric, ...rest } = o;
@@ -242,6 +288,32 @@ export const PRESETS = [
     m.l('band', [cb, pulley, station], { size: '16', loops: 2 });
     const bump = m.n(1.5, 1.8, { pin: true, r: 0.3, mat: 'tpu' });
     const sear = m.n(-12, 1.2, { pin: true }); m.l('rod', [cb, sear], { latch: true });
+    return m; } },
+  { group: 'Bodies', id: 'tumble', name: 'Bolt off a ramp', make() {
+    // An 8 cm PLA bolt slides down a 32° wooden ramp (μ 0.42 < tan 32°) and tumbles off the end.
+    const m = model(0);
+    const a = m.n(-60, -45, { pin: true }), b = m.n(-20, -20, { pin: true }); m.l('board', [a, b]);
+    const ang = Math.atan2(25, 40) * 180 / Math.PI, nx = Math.sin(ang * Math.PI / 180), ny = -Math.cos(ang * Math.PI / 180);
+    solid(m, at(SHAPES.bolt(8, 0.8), -50 + nx * 1.15, -38.75 + ny * 1.15, ang), { kg: 0.004 });
+    return m; } },
+  { group: 'Bodies', id: 'hopper', name: 'Candy hopper jam test', make() {
+    // Pez-sized bricks (1.6 × 0.9 cm, 0.7 g) poured into a funnel with a 3 cm throat. Some runs flow, some bridge.
+    const m = model(0);
+    // the spars are 1.2 cm thick, so a 3 cm throat leaves 1.8 cm: a brick passes end-on, not crossways
+    const l0 = m.n(-10, -30, { pin: true }), l1 = m.n(-1.5, -18, { pin: true }), r0 = m.n(10, -30, { pin: true }), r1 = m.n(1.5, -18, { pin: true });
+    m.l('spar', [l0, l1], { mat: 'pla' }); m.l('spar', [r0, r1], { mat: 'pla' });
+    for (let i = 0; i < 6; i++) solid(m, at(SHAPES.box(1.6, 0.9), -3 + (i % 3) * 3, -34 - Math.floor(i / 3) * 2.5, i * 37), { kg: 0.0007 });
+    return m; } },
+  { group: 'Bodies', id: 'trapdoor', name: 'Trapdoor with a stop', make() {
+    // A 12 cm gate hinged at its left corner, held shut by a catch. At 0.3 s the catch
+    // lets go, the gate swings down until its stop pulls tight at 60°, and the candy slides off.
+    const m = model(0);
+    const g = solid(m, [[0, -20], [12, -20], [12, -19], [0, -19]], { mat: 'pla' });
+    m.nodes[g.corners[0]].pin = true;
+    const tip = g.corners[1], hold = m.n(12, -21, { pin: true });
+    m.l('limit', [tip, hold], { max: 2 * 12 * Math.sin(Math.PI / 6) });
+    m.l('rod', [g.corners[2], m.n(12, -16, { pin: true })], { latch: true });
+    solid(m, at(SHAPES.box(1.6, 0.9), 8, -20.6), { kg: 0.0007 });
     return m; } },
   { group: 'Stunts', id: 'anvil', name: 'Anvil drop', make() {
     const m = model(0); stickman(m, 0, 0); anvil(m, 0, -70); return m; } },
