@@ -43,7 +43,7 @@ export const TOOLS = [
     { id: 'magnet', key: 'm', tip: 'Magnet · M\nTap: N, S, off.' },
   ],
   [
-    { id: 'person', key: 'u', tip: 'Person · U\nRight-click them to walk or run.' },
+    { id: 'person', key: 'u', tip: 'SAM · U\nSubject for Anomaly Modeling: the human element\nof stupidity and squishiness. Right-click to walk or run.' },
     { id: 'anvil', key: 'a', tip: 'Anvil · A\n30 kg. Waits for Play.' },
     { id: 'boulder', key: 'b', tip: 'Boulder · B\n60 kg, rolls. Waits for Play.' },
   ],
@@ -57,7 +57,8 @@ function model(ground = null) {
   return m;
 }
 
-// A stick person, feet standing on y. Bones are rods; hidden springs keep
+// SAM, the Subject for Anomaly Modeling: a stick person who adds the human
+// element of stupidity and squishiness. Feet standing on y. Bones are rods; hidden springs keep
 // them upright until something hits hard enough to snap one.
 export function stickman(m, x, y, walk = 0) {
   let id = 0; while (m.figs['f' + id]) id++;

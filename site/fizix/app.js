@@ -260,7 +260,7 @@ function nodeItems(i) {
   const items = [];
   if (p.fig) {
     const f = model.figs[p.fig];
-    items.push({ hd: 'Person' },
+    items.push({ hd: 'SAM' },
       { ic: 'walk', t: 'Walk →', fn: () => { f.walk = 25; } }, { ic: 'walk', t: 'Walk ←', fn: () => { f.walk = -25; } },
       { ic: 'walk', t: 'Run →', fn: () => { f.walk = 70; } }, { ic: 'walk', t: 'Run ←', fn: () => { f.walk = -70; } },
       { ic: 'stop', t: 'Stand', fn: () => { f.walk = 0; } });
@@ -313,7 +313,7 @@ function emptyItems(sx, sy) {
   const [x, y] = toW(sx, sy);
   return [{ hd: 'Sheet' },
     ...(clip ? [{ ic: 'paste', t: 'Paste here', k: 'Ctrl V', fn: () => { const c = clip.nodes[0]; pasteClip(Math.round(x - c.x), Math.round(y - c.y)); } }] : []),
-    { ic: 'person', t: 'Person here', fn: () => placePerson(x, y) },
+    { ic: 'person', t: 'SAM here', fn: () => placePerson(x, y) },
     { ic: 'library', t: 'Machines…', fn: () => openLib() },
     { ic: 'fit', t: 'Fit view', k: 'Z', fn: fit },
     { ic: 'ground', t: model.ground == null ? 'Add ground' : 'Remove ground', fn: toggleGround }];
