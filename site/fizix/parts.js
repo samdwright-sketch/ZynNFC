@@ -12,17 +12,17 @@
 // Units: 1 grid square = 1 cm, forces in N, masses in kg (g = 9.81).
 
 export const LINK_TYPES = {
-  rod:     { label: 'Rod',     k: 4000, tensionOnly: false, color: '#dcecff', width: 3 },
+  rod:     { label: 'Rod',     k: 4000, tensionOnly: false, color: '#dcecff', width: 3, mat: 'steel' },
   rope:    { label: 'Rope',    k: 3000, tensionOnly: true,  color: '#ffd166', width: 1.5 },
   elastic: { label: 'Elastic', k: 40,   tensionOnly: true,  color: '#ff9fd2', width: 2, dash: [5, 4] },
   spring:  { label: 'Spring',  k: 120,  tensionOnly: false, color: '#9cf0a8', width: 1.5, zigzag: true },
   // Building stock. rigid: collides like a rod. thick: drawn width in cm.
   // kgcm: weight per cm of length. breakAt: snaps above this many N in Play.
-  spar:    { label: 'Spar',    k: 2500, rigid: true, color: '#e8d3a8', thick: 0.5, kgcm: 0.004, breakAt: 250 },
-  board:   { label: 'Board',   k: 4000, rigid: true, color: '#d9b27a', thick: 1.2, kgcm: 0.02, breakAt: 600, grain: true },
-  beam:    { label: 'I-beam',  k: 9000, rigid: true, color: '#9fb4c8', thick: 2, kgcm: 0.06, breakAt: 3000, ibeam: true },
-  pipe:    { label: 'Pipe',    k: 6000, rigid: true, color: '#b8c4cf', thick: 1.5, kgcm: 0.02, breakAt: 1500, hollow: true },
-  cable:   { label: 'Cable',   k: 8000, tensionOnly: true, color: '#c9d1d9', width: 1.5, breakAt: 2000 },
+  spar:    { label: 'Spar',    k: 2500, rigid: true, color: '#e8d3a8', thick: 0.5, kgcm: 0.004, breakAt: 250, mat: 'wood' },
+  board:   { label: 'Board',   k: 4000, rigid: true, color: '#d9b27a', thick: 1.2, kgcm: 0.02, breakAt: 600, grain: true, mat: 'wood' },
+  beam:    { label: 'I-beam',  k: 9000, rigid: true, color: '#9fb4c8', thick: 2, kgcm: 0.06, breakAt: 3000, ibeam: true, mat: 'steel' },
+  pipe:    { label: 'Pipe',    k: 6000, rigid: true, color: '#b8c4cf', thick: 1.5, kgcm: 0.02, breakAt: 1500, hollow: true, mat: 'steel' },
+  cable:   { label: 'Cable',   k: 8000, tensionOnly: true, color: '#c9d1d9', width: 1.5, breakAt: 2000, mat: 'steel' },
 };
 LINK_TYPES.rod.rigid = true;
 
@@ -69,8 +69,8 @@ export const TOOLS = [
 ];
 
 // ---------- Builders ----------
-function model(ground = null) {
-  const m = { nodes: [], links: [], ground, figs: {}, meshes: [], belts: [] };
+function model(ground = null, groundMat) {
+  const m = { nodes: [], links: [], ground, figs: {}, meshes: [], belts: [], ...(groundMat ? { groundMat } : {}) };
   m.n = (x, y, o = {}) => (m.nodes.push({ x, y, ...o }), m.nodes.length - 1);
   m.l = (type, path, o = {}) => (m.links.push({ type, path, ...o }), m.links[m.links.length - 1]);
   return m;
@@ -203,6 +203,21 @@ export const PRESETS = [
     const r0 = m.n(-90, -40, { pin: true }), r1 = m.n(-20, 0, { pin: true }); m.l('rod', [r0, r1]);
     const w1 = wheel(m, -86, -47, 3), w2 = wheel(m, -74, -40, 3), top = m.n(-78, -50, { mass: 4 });
     m.l('rod', [w1, w2]); m.l('rod', [w1, top]); m.l('rod', [w2, top]); return m; } },
+  { group: 'Friction', id: 'ramp', name: 'Ramp test', make() {
+    // tan 26.6° = 0.5: blocks with grip over 0.5 on wood stay put.
+    const m = model(0); const a = m.n(-60, -30, { pin: true }), b = m.n(0, 0, { pin: true }); m.l('board', [a, b]);
+    ['rubber', 'tpu', 'wood', 'pla', 'ice'].forEach((mat, i) => m.n(-52 + i * 9, -26 + i * 4.5 - 2.4, { r: 1.2, mass: 1, mat }));
+    return m; } },
+  { group: 'Friction', id: 'iceskate', name: 'SAM on ice', make() {
+    const m = model(0, 'ice'); stickman(m, -40, 0, 25); return m; } },
+  { group: 'Friction', id: 'wheelspin', name: 'Hill climb, ice vs concrete', make() {
+    // 0.3 slope: rubber on concrete grips, rubber on ice (0.17) spins and slides back.
+    const m = model(70); const yAt = (y0, x) => y0 - 0.3 * (x + 80);
+    const cart = (y0, mat) => {
+      const f0 = m.n(-80, y0, { pin: true }), f1 = m.n(60, yAt(y0, 60), { pin: true }); m.l(mat === 'ice' ? 'board' : 'beam', [f0, f1], { mat });
+      const w1 = wheel(m, -60, yAt(y0, -60) - 4, 3, { motor: 1, rpm: 60, tmax: 300 }), w2 = wheel(m, -48, yAt(y0, -48) - 4, 3), top = m.n(-54, yAt(y0, -54) - 11, { mass: 3 });
+      m.l('rod', [w1, w2]); m.l('rod', [w1, top]); m.l('rod', [w2, top]); };
+    cart(-10, 'ice'); cart(40, 'concrete'); return m; } },
   { group: 'Stunts', id: 'anvil', name: 'Anvil drop', make() {
     const m = model(0); stickman(m, 0, 0); anvil(m, 0, -70); return m; } },
   { group: 'Stunts', id: 'boulder', name: 'Boulder run', make() {

@@ -46,6 +46,7 @@ export const ICONS = {
   beam: "<path d=\"M4 5h16M4 19h16M12 5v14\"/>",
   pipe: "<path d=\"M3 9h17M3 15h17\"/><ellipse cx=\"20\" cy=\"12\" rx=\"1.5\" ry=\"3\"/><ellipse cx=\"3\" cy=\"12\" rx=\"1.5\" ry=\"3\"/>",
   cable: "<path d=\"M4 20L20 4\"/><path d=\"M7 19l-1-2M11 15l-1-2M15 11l-1-2M19 7l-1-2\"/>",
+  material: "<rect x=\"3\" y=\"3\" width=\"8\" height=\"8\"/><rect x=\"13\" y=\"3\" width=\"8\" height=\"8\" fill=\"currentColor\"/><rect x=\"3\" y=\"13\" width=\"8\" height=\"8\" fill=\"currentColor\"/><rect x=\"13\" y=\"13\" width=\"8\" height=\"8\"/>",
   ground: "<path d=\"M3 13h18M5 18l3-5M10 18l3-5M15 18l3-5\"/>",
 };
 export const icon = (name, size = 20) => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ''}</svg>`;

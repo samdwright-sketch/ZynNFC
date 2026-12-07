@@ -4,6 +4,7 @@
 // solver shows the static answer live. Play: real time; Stop restores.
 
 import { LINK_TYPES, TOOLS, PRESETS, stickman, anvil, boulder } from './parts.js';
+import { MATERIALS, nodeMat } from './materials.js';
 import { step, stableDt, linkForce, linkLength, prepRope, ropeTensions } from './sim.js';
 import { icon } from './icons.js';
 
@@ -30,7 +31,7 @@ function addNode(x, y, o = {}) { model.nodes.push({ x, y, vx: 0, vy: 0, ...o });
 function addLink(type, path, o = {}) { const l = { type, path, ...o }; l.rest = restOf(l); model.links.push(l); return l; }
 function load(data) {
   model = { nodes: data.nodes.map((p) => ({ vx: 0, vy: 0, ...p })), links: data.links.map((l) => ({ ...l, path: [...l.path] })),
-    ground: data.ground ?? null, figs: clone(data.figs || {}), meshes: clone(data.meshes || []), belts: clone(data.belts || []) };
+    ground: data.ground ?? null, ...(data.groundMat ? { groundMat: data.groundMat } : {}), figs: clone(data.figs || {}), meshes: clone(data.meshes || []), belts: clone(data.belts || []) };
   for (const p of model.nodes) if (p.wheel) { p.wheel = { ...p.wheel, ang: 0, w: 0 }; }
   for (const p of model.nodes) if (p.slider) { p.rail = true; delete p.slider; }
   snapshot();
@@ -40,7 +41,7 @@ function load(data) {
 function serialize() {
   return {
     nodes: model.nodes.map(({ vx, vy, rx, ry, contact, held, ang, ...p }, i) => ({ ...p, ...(p.wheel ? { wheel: { ...p.wheel, ang: 0, w: 0, torque: undefined } } : {}), x: +drawn[i][0].toFixed(2), y: +drawn[i][1].toFixed(2) })),
-    links: model.links.map(({ spans, wraps, ...l }) => ({ ...l, rest: +l.rest.toFixed(2) })), ground: model.ground, figs: model.figs,
+    links: model.links.map(({ spans, wraps, ...l }) => ({ ...l, rest: +l.rest.toFixed(2) })), ground: model.ground, groundMat: model.groundMat, figs: model.figs,
     meshes: model.meshes, belts: model.belts,
   };
 }
@@ -344,6 +345,7 @@ function nodeItems(i) {
       ...(w.motor ? [{ ic: 'motor', t: 'Motor off', fn: () => { w.motor = 0; } }, { ic: 'motor', t: 'Faster', fn: () => { w.rpm = (w.rpm ?? 60) * 1.5; } }, { ic: 'motor', t: 'Slower', fn: () => { w.rpm = (w.rpm ?? 60) / 1.5; } }] : []),
       { ic: 'wheel', t: w.fric ? 'Free bearing' : 'Stiff bearing', fn: () => { if (w.fric) delete w.fric; else w.fric = 20; } },
       { ic: 'boulder', t: p.r ? 'Pass-through disc' : 'Solid disc (rolls)', fn: () => { p.r = p.r ? 0 : w.R; } },
+      ...(p.r ? [matItem(p)] : []),
       { ic: 'node', t: 'Remove wheel', fn: () => { delete p.wheel; p.r = 0; model.nodes.forEach((q) => { if (q.on?.hub === i) delete q.on; }); for (const k of ['meshes', 'belts']) model[k] = model[k].filter((g) => g.a !== i && g.b !== i); reprep(); } },
       { sep: 1 });
   }
@@ -356,18 +358,27 @@ function nodeItems(i) {
   if (p.magnet) items.push({ ic: 'magnet', t: 'No magnet', fn: () => { delete p.magnet; } });
   if (p.force) items.push({ ic: 'force', t: 'No push', fn: () => { p.force = null; } });
   items.push({ ic: 'boulder', t: p.r ? 'Not solid' : 'Solid (collides)', fn: () => { p.r = p.r ? 0 : 1; } });
+  if (p.r) items.push(matItem(p));
   return items;
 }
+// Material list for a menu. pick(key) sets it; only ground surfaces for the ground.
+function matItems(cur, pick, groundOnly) {
+  const ks = Object.keys(MATERIALS).filter((k) => groundOnly ? MATERIALS[k].ground : k !== 'flesh');
+  return [{ hd: groundOnly ? 'Ground' : 'Material' }, ...ks.map((k) => ({ sw: MATERIALS[k].color, t: MATERIALS[k].label, k: 'μ ' + MATERIALS[k].mu, on: k === cur, fn: () => pick(k) }))];
+}
+const matLabel = (k) => MATERIALS[k]?.label || k;
 function linkItems(k) {
   const l = model.links[k], conv = (t) => () => { l.type = t; if (t !== 'rope' && t !== 'cable' && l.path.length > 2) l.path = [l.path[0], l.path[l.path.length - 1]]; l.rest = restOf(l); delete l.k; };
   return [{ hd: LINK_TYPES[l.type].label },
     ...Object.keys(LINK_TYPES).filter((t) => t !== l.type).map((t) => ({ ic: t, t: `→ ${LINK_TYPES[t].label}`, fn: conv(t) })),
     { sep: 1 },
     { ic: 'node', t: l.type === 'rope' ? 'Add pulley here' : 'Split here', fn: (lk) => lk && splitLink(k, lk.s, lk.x, lk.y) },
+    ...(LINK_TYPES[l.type].mat && l.type !== 'rod' ? [{ ic: 'material', t: `${matLabel(l.mat || LINK_TYPES[l.type].mat)}…`, fn: () => matItems(l.mat || LINK_TYPES[l.type].mat, (m) => { if (m === LINK_TYPES[l.type].mat) delete l.mat; else l.mat = m; }) }] : []),
     ...(LINK_TYPES[l.type].rigid ? [{ ic: 'walk', t: l.ghost ? 'Make solid' : 'Make pass-through', fn: () => { if (l.ghost) delete l.ghost; else l.ghost = true; } }] : []),
     { ic: 'bridge', t: l.breakAt ? `Strength ${l.breakAt} N…` : 'Set strength…', fn: async () => { const v = await ask('Snaps above N (0 = never)', l.breakAt || 0); if (v !== null) { if (+v > 0) l.breakAt = +v; else delete l.breakAt; } } },
     { ic: 'clear', t: 'Delete', k: 'Del', fn: () => { model.links.splice(k, 1); selLink = -1; } }];
 }
+const matItem = (p) => ({ ic: 'material', t: `${matLabel(nodeMat(p))}…`, fn: () => matItems(nodeMat(p), (m) => { p.mat = m; }) });
 function selItems() {
   return [{ hd: `${sel.size} selected` },
     { ic: 'copy', t: 'Duplicate', k: 'Ctrl D', fn: () => { copySel(); pasteClip(); } },
@@ -377,6 +388,8 @@ function selItems() {
     { ic: 'pin', t: 'Pin all', fn: () => sel.forEach((i) => { model.nodes[i].pin = true; }) },
     { ic: 'node', t: 'Free all', fn: () => sel.forEach((i) => { const p = model.nodes[i]; p.pin = p.roller = p.rail = false; }) },
     { ic: 'rod', t: 'Brace (rods between neighbours)', fn: brace },
+    { ic: 'material', t: 'Material…', fn: () => matItems(null, (m) => { sel.forEach((i) => { if (model.nodes[i].r && !model.nodes[i].fig) model.nodes[i].mat = m; });
+      for (const l of model.links) if (l.path.every((j) => sel.has(j)) && LINK_TYPES[l.type].mat && l.type !== 'rod') { if (m === LINK_TYPES[l.type].mat) delete l.mat; else l.mat = m; } }) },
     { ic: 'bridge', t: 'Set strength…', fn: async () => { const v = await ask('Snaps above N (0 = never)', 0); if (v === null) return;
       for (const l of model.links) if (l.path.every((j) => sel.has(j)) && !l.bone && !l.hidden) { if (+v > 0) l.breakAt = +v; else delete l.breakAt; } } },
     { sep: 1 }, { ic: 'clear', t: 'Delete', k: 'Del', fn: () => removeNodes(sel) }];
@@ -397,7 +410,8 @@ function emptyItems(sx, sy) {
     { ic: 'person', t: 'SAM here', fn: () => placePerson(x, y) },
     { ic: 'library', t: 'Machines…', fn: () => openLib() },
     { ic: 'fit', t: 'Fit view', k: 'Z', fn: fit },
-    { ic: 'ground', t: model.ground == null ? 'Add ground' : 'Remove ground', fn: toggleGround }];
+    { ic: 'ground', t: model.ground == null ? 'Add ground' : 'Remove ground', fn: toggleGround },
+    ...(model.ground != null ? [{ ic: 'material', t: `${matLabel(model.groundMat || 'concrete')}…`, fn: () => matItems(model.groundMat || 'concrete', (m) => { if (m === 'concrete') delete model.groundMat; else model.groundMat = m; }, true) }] : [])];
 }
 function placePerson(x, y) {
   stickman({ figs: model.figs, n: (a, b, o) => addNode(a, b, o), l: (t, p, o) => addLink(t, p, o) }, Math.round(x), Math.round(y));
@@ -413,11 +427,21 @@ function openMenu(cx, cy, sx, sy) {
   else if (sel.size > 1) items = selItems();
   else items = emptyItems(sx, sy);
   if (playing) items = items.filter((it) => it.hd || it.ic === 'walk' || it.ic === 'stop' || it.ic === 'fit');
+  renderInspector(); showItems(items, cx, cy);
+}
+function showItems(items, cx, cy) {
   const el = $('menu');
   el.innerHTML = items.map((it, n) => it.hd ? `<div class="hd">${it.hd}</div>` : it.sep ? '<hr>' :
-    `<div class="it" data-n="${n}">${icon(it.ic, 16)}<span>${it.t}${it.on ? ' ✓' : ''}</span>${it.k ? `<span class="k">${it.k}</span>` : ''}</div>`).join('');
-  el.onclick = async (e) => { const d = e.target.closest('[data-n]'); if (!d) return; hideMenus(); if (editing()) record(); await items[+d.dataset.n].fn(items.ctx); renderInspector(); };
-  renderInspector(); showPop(el, cx, cy);
+    `<div class="it" data-n="${n}">${it.sw ? `<i style="width:16px;height:16px;background:${it.sw};border:1px solid var(--line)"></i>` : icon(it.ic, 16)}<span>${it.t}${it.on ? ' ✓' : ''}</span>${it.k ? `<span class="k">${it.k}</span>` : ''}</div>`).join('');
+  el.onclick = async (e) => {
+    const d = e.target.closest('[data-n]'); if (!d) return; hideMenus();
+    const it = items[+d.dataset.n], picker = it.ic === 'material'; // opening a list changes nothing yet
+    if (editing() && !picker) record();
+    const next = await it.fn(items.ctx);
+    if (Array.isArray(next)) return showItems(next, cx, cy);
+    renderInspector();
+  };
+  showPop(el, cx, cy);
 }
 
 // ---------- Rail with flyouts ----------
@@ -555,9 +579,10 @@ function drawGround(w) {
   if (model.ground == null) return;
   const [, gy] = toS(0, model.ground);
   ctx.strokeStyle = COL.ink; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(w, gy); ctx.stroke();
-  ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(220,236,255,.4)'; ctx.beginPath();
+  const gm = MATERIALS[model.groundMat || 'concrete'];
+  ctx.lineWidth = 1; ctx.strokeStyle = model.groundMat ? gm.color : 'rgba(220,236,255,.4)'; ctx.globalAlpha = model.groundMat ? 0.6 : 1; ctx.beginPath();
   for (let x = -((gy * 0) % 12); x < w + 12; x += 12) { ctx.moveTo(x, gy + 1); ctx.lineTo(x - 8, gy + 9); }
-  ctx.stroke();
+  ctx.stroke(); ctx.globalAlpha = 1;
 }
 function drawFigure(fig, f) {
   const r = {}; model.nodes.forEach((p) => { if (p.fig === fig) r[p.role] = p; });
@@ -668,7 +693,7 @@ function draw() {
 
   model.links.forEach((l, k) => {
     if (l.hidden || l.bone) return;
-    const T = LINK_TYPES[l.type], F = linkForce(model, l);
+    const T0 = LINK_TYPES[l.type], T = l.mat && l.mat !== T0.mat ? { ...T0, color: MATERIALS[l.mat].color } : T0, F = linkForce(model, l);
     const col = (showForces && forceColor(F)) || T.color;
     ctx.strokeStyle = col; ctx.lineCap = 'round'; ctx.lineWidth = T.width + (showForces ? Math.min(5, Math.abs(F) / 50) : 0);
     ctx.setLineDash(l.ghost ? [6, 3] : T.dash || []);
@@ -714,7 +739,7 @@ function draw() {
         ctx.fillStyle = '#16395f'; ctx.strokeStyle = COL.ink; ctx.fillRect(x - s / 2, y + 8, s, s); ctx.strokeRect(x - s / 2, y + 8, s, s);
         ctx.fillStyle = COL.ink; ctx.font = '9px "Space Mono", monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'top'; ctx.fillText(`${p.mass}kg`, x, y + 10 + s);
       }
-      if (p.r && !p.shape) { ctx.strokeStyle = COL.muted; ctx.setLineDash([2, 2]); ctx.beginPath(); ctx.arc(x, y, p.r * view.s, 0, 7); ctx.stroke(); ctx.setLineDash([]); }
+      if (p.r && !p.shape) { ctx.strokeStyle = p.mat ? MATERIALS[p.mat].color : COL.muted; ctx.setLineDash([2, 2]); ctx.beginPath(); ctx.arc(x, y, p.r * view.s, 0, 7); ctx.stroke(); ctx.setLineDash([]); }
       ctx.fillStyle = '#0f2d4d'; ctx.strokeStyle = COL.ink; ctx.lineWidth = 1.3; ctx.beginPath(); ctx.arc(x, y, 3, 0, 7); ctx.fill(); ctx.stroke();
     }
     if (p.force) {

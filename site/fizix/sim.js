@@ -15,6 +15,7 @@
 // pays rope from one span to the next.
 
 import { LINK_TYPES } from './parts.js';
+import { MATERIALS, muOf, nodeMat } from './materials.js';
 
 export const G = 9.81;
 const NODE_MASS = 0.05;   // every joint weighs a little so it can move
@@ -22,7 +23,6 @@ const MAG_K = 900;        // magnet strength, N*cm^2 per unit pole squared
 const MAG_SOFT = 4;       // cm, keeps the force finite when poles touch
 const CONTACT_K = 2000;   // N per cm of overlap
 const GEAR_K = 2000;      // N per cm of mesh slip at the pitch circle
-const MU = 0.6;           // friction between anything and anything, for now
 const THICK = 0.6;        // half-thickness of a rod for collisions, cm
 // SAM's hardiness: approach speeds (cm/s) that knock him out. A free fall of
 // h cm lands at sqrt(2*981*h): 265 is about 36 cm, so he walks away from 1.5x
@@ -107,13 +107,14 @@ export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic 
 
   for (let i = 0; i < N; i++) {
     const p = nodes[i];
-    p.contact = false;
+    p.contact = false; p.cmu = 0;
     if (gravity && p.mass) fy[i] += p.mass * G;
     if (p.force) { fx[i] += p.force[0]; fy[i] += p.force[1]; }
   }
 
   if (gravity) for (const l of m.links) { // members weigh something
-    const kg = LINK_TYPES[l.type].kgcm; if (!kg) continue;
+    const T = LINK_TYPES[l.type]; let kg = T.kgcm; if (!kg) continue;
+    if (l.mat && T.mat && l.mat !== T.mat) kg *= MATERIALS[l.mat].rho / MATERIALS[T.mat].rho; // same section, other stuff
     const W = kg * l.rest * G / l.path.length; for (const j of l.path) fy[j] += W;
   }
   const pull = (ia, ib, F) => {
@@ -213,8 +214,9 @@ export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic 
   const cols = [];
   for (let i = 0; i < N; i++) if (nodes[i].r > 0 && !(!dynamic && nodes[i].prop)) cols.push(i);
   const walking = (p) => p.fig && figs[p.fig] && figs[p.fig].walk && !figs[p.fig].ko;
-  function contact(i, nx, ny, pen, other) {
+  function contact(i, nx, ny, pen, other, mu) {
     const p = nodes[i], mi = massOf(p);
+    p.cmu = Math.max(p.cmu || 0, mu);
     let ox = 0, oy = 0;
     if (other?.seg) { const [a, b, t] = other.seg; ox = (1 - t) * (nodes[a].vx || 0) + t * (nodes[b].vx || 0); oy = (1 - t) * (nodes[a].vy || 0) + t * (nodes[b].vy || 0); }
     else if (other?.node != null) { const q = nodes[other.node]; ox = q.vx || 0; oy = q.vy || 0; if (q.wheel) { ox += q.wheel.w * q.r * ny; oy -= q.wheel.w * q.r * nx; } }
@@ -224,7 +226,7 @@ export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic 
     let vt = rvx * tx + rvy * ty, meff = mi;
     if (p.wheel) { vt -= p.wheel.w * p.r; meff = 1 / (1 / mi + p.r ** 2 / inertiaOf(p)); }
     const slip = (p.roll && !p.wheel) || (p.foot && (walking(p) || figs[p.fig]?.ko)); // knocked-out feet splay
-    const Ft = slip || !dt ? 0 : -Math.sign(vt) * Math.min(MU * Fn, Math.abs(vt) * meff / (dt * scale) * 0.5);
+    const Ft = slip || !dt ? 0 : -Math.sign(vt) * Math.min(mu * Fn, Math.abs(vt) * meff / (dt * scale) * 0.5);
     const Fx = Fn * nx + Ft * tx, Fy = Fn * ny + Ft * ty;
     fx[i] += Fx; fy[i] += Fy;
     if (p.wheel) tq[i] -= p.r * Ft;
@@ -236,7 +238,7 @@ export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic 
   }
   for (const i of cols) {
     const p = nodes[i];
-    if (m.ground != null) { const pen = p.y + p.r - m.ground; if (pen > 0) contact(i, 0, -1, pen); }
+    if (m.ground != null) { const pen = p.y + p.r - m.ground; if (pen > 0) contact(i, 0, -1, pen, null, muOf(nodeMat(p), m.groundMat || 'concrete')); }
     for (const link of m.links) {
       if (!LINK_TYPES[link.type].rigid || link.bone || link.ghost || link.path.length !== 2) continue; // ghost: beside the path, not in it
       const [a, b] = link.path;
@@ -247,7 +249,7 @@ export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic 
       const dx = B.x - A.x, dy = B.y - A.y, L2 = dx * dx + dy * dy || 1e-9;
       const t = Math.max(0, Math.min(1, ((p.x - A.x) * dx + (p.y - A.y) * dy) / L2));
       const cx = A.x + t * dx, cy = A.y + t * dy, ex = p.x - cx, ey = p.y - cy, d = Math.hypot(ex, ey);
-      if (d < p.r + THICK && d > 1e-6) contact(i, ex / d, ey / d, p.r + THICK - d, { seg: [a, b, t] });
+      if (d < p.r + THICK && d > 1e-6) contact(i, ex / d, ey / d, p.r + THICK - d, { seg: [a, b, t] }, muOf(nodeMat(p), link.mat || LINK_TYPES[link.type].mat));
     }
   }
   for (let a = 0; a < cols.length; a++) for (let b = a + 1; b < cols.length; b++) {
@@ -256,17 +258,19 @@ export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic 
     if (p.on?.hub === j || q.on?.hub === i) continue;
     const dx = p.x - q.x, dy = p.y - q.y, d = Math.hypot(dx, dy);
     if (d >= p.r + q.r || d < 1e-6) continue;
-    const vn = -contact(i, dx / d, dy / d, p.r + q.r - d, { node: j });
+    const vn = -contact(i, dx / d, dy / d, p.r + q.r - d, { node: j }, muOf(nodeMat(p), nodeMat(q)));
     if (dynamic && q.fig && figs[q.fig] && vn > (q.head ? KO_HEAD : KO_BODY)) figs[q.fig].ko = true; // the other side of the hit
   }
 
   // Walking: drive the whole body toward its speed while a foot is down.
   if (dynamic) {
     const down = {};
-    for (const p of nodes) if (p.foot && p.contact) down[p.fig] = true;
+    for (const p of nodes) if (p.foot && p.contact) down[p.fig] = Math.max(down[p.fig] || 0, p.cmu);
     for (let i = 0; i < N; i++) {
       const p = nodes[i];
-      if (walking(p) && down[p.fig]) fx[i] += (figs[p.fig].walk - (p.vx || 0)) * massOf(p) * 8 / scale;
+      if (walking(p) && down[p.fig]) { // shoes push off at most a share of what the surface grips: ice gives little
+        const mi = massOf(p), cap = down[p.fig] * mi * G * 0.3;
+        fx[i] += Math.max(-cap, Math.min(cap, (figs[p.fig].walk * Math.min(1, down[p.fig] / 0.4) - (p.vx || 0)) * mi * 8 / scale)); } // and shuffles slowly
     }
   }
 
