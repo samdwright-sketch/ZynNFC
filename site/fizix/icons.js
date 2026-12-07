@@ -31,6 +31,11 @@ export const ICONS = {
   wheel: "<path d=\"M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0\" /> <path d=\"M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0\" /> <path d=\"M3 12h6\" /> <path d=\"M15 12h6\" /> <path d=\"M13.6 9.4l3.4 -4.8\" /> <path d=\"M10.4 14.6l-3.4 4.8\" /> <path d=\"M7 4.6l3.4 4.8\" /> <path d=\"M13.6 14.6l3.4 4.8\" />",
   gear: "<path d=\"M11 10.27 7 3.34\" /> <path d=\"m11 13.73-4 6.93\" /> <path d=\"M12 22v-2\" /> <path d=\"M12 2v2\" /> <path d=\"M14 12h8\" /> <path d=\"m17 20.66-1-1.73\" /> <path d=\"m17 3.34-1 1.73\" /> <path d=\"M2 12h2\" /> <path d=\"m20.66 17-1.73-1\" /> <path d=\"m20.66 7-1.73 1\" /> <path d=\"m3.34 17 1.73-1\" /> <path d=\"m3.34 7 1.73 1\" /> <circle cx=\"12\" cy=\"12\" r=\"2\" /> <circle cx=\"12\" cy=\"12\" r=\"8\" />",
   motor: "<path d=\"M3 10v6\" /> <path d=\"M12 5v3\" /> <path d=\"M10 5h4\" /> <path d=\"M5 13h-2\" /> <path d=\"M6 10h2l2 -2h3.382a1 1 0 0 1 .894 .553l1.448 2.894a1 1 0 0 0 .894 .553h1.382v-2h2a1 1 0 0 1 1 1v6a1 1 0 0 1 -1 1h-2v-2h-3v2a1 1 0 0 1 -1 1h-3.465a1 1 0 0 1 -.832 -.445l-1.703 -2.555h-2v-6\" />",
+  air: "<path d=\"M12.8 19.6A2 2 0 1 0 14 16H2\" /> <path d=\"M17.5 8a2.5 2.5 0 1 1 2 4H2\" /> <path d=\"M9.8 4.4A2 2 0 1 1 11 8H2\" />",
+  fire: "<circle cx=\"12\" cy=\"12\" r=\"10\" /> <line x1=\"22\" x2=\"18\" y1=\"12\" y2=\"12\" /> <line x1=\"6\" x2=\"2\" y1=\"12\" y2=\"12\" /> <line x1=\"12\" x2=\"12\" y1=\"6\" y2=\"2\" /> <line x1=\"12\" x2=\"12\" y1=\"22\" y2=\"18\" />",
+  trace: "<circle cx=\"19\" cy=\"5\" r=\"2\" /> <circle cx=\"5\" cy=\"19\" r=\"2\" /> <path d=\"M5 17A12 12 0 0 1 17 5\" />",
+  mass: "<path d=\"M12 3v18\" /> <path d=\"m19 8 3 8a5 5 0 0 1-6 0zV7\" /> <path d=\"M3 7h1a17 17 0 0 0 8-2 17 17 0 0 0 8 2h1\" /> <path d=\"m5 8 3 8a5 5 0 0 1-6 0zV7\" /> <path d=\"M7 21h10\" />",
+  track: "<path d=\"M11 19H5v-6\" /> <path d=\"M13 5h6v6\" /> <path d=\"M19 5 5 19\" />",
   undo: "<path d=\"M9 14 4 9l5-5\" /> <path d=\"M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5 5.5 5.5 0 0 1-5.5 5.5H11\" />",
   redo: "<path d=\"m15 14 5-5-5-5\" /> <path d=\"M20 9H9.5A5.5 5.5 0 0 0 4 14.5 5.5 5.5 0 0 0 9.5 20H13\" />",
   rod: "<path d=\"M6.5 17.5l11-11\"/><circle cx=\"5\" cy=\"19\" r=\"2\"/><circle cx=\"19\" cy=\"5\" r=\"2\"/>",
@@ -47,6 +52,8 @@ export const ICONS = {
   pipe: "<path d=\"M3 9h17M3 15h17\"/><ellipse cx=\"20\" cy=\"12\" rx=\"1.5\" ry=\"3\"/><ellipse cx=\"3\" cy=\"12\" rx=\"1.5\" ry=\"3\"/>",
   cable: "<path d=\"M4 20L20 4\"/><path d=\"M7 19l-1-2M11 15l-1-2M15 11l-1-2M19 7l-1-2\"/>",
   material: "<rect x=\"3\" y=\"3\" width=\"8\" height=\"8\"/><rect x=\"13\" y=\"3\" width=\"8\" height=\"8\" fill=\"currentColor\"/><rect x=\"3\" y=\"13\" width=\"8\" height=\"8\" fill=\"currentColor\"/><rect x=\"13\" y=\"13\" width=\"8\" height=\"8\"/>",
+  band: "<path d=\"M4 8c0-2 3-3 8-3s8 1 8 3-3 3-8 3-8-1-8-3z\"/><path d=\"M4 16c0-2 3-3 8-3s8 1 8 3-3 3-8 3-8-1-8-3z\"/>",
+  latch: "<path d=\"M5 4v16M5 8h8l3 3-3 3H5\"/><circle cx=\"18\" cy=\"18\" r=\"2\"/>",
   ground: "<path d=\"M3 13h18M5 18l3-5M10 18l3-5M15 18l3-5\"/>",
 };
 export const icon = (name, size = 20) => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ''}</svg>`;

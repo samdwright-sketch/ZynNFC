@@ -14,7 +14,7 @@
 // split into spans there, each with its own tension, and turning the wheel
 // pays rope from one span to the next.
 
-import { LINK_TYPES } from './parts.js';
+import { LINK_TYPES, BANDS, RUBBER_G, BAND_BREAK } from './parts.js';
 import { MATERIALS, muOf, nodeMat } from './materials.js';
 
 export const G = 9.81;
@@ -25,15 +25,20 @@ const CONTACT_K = 2000;   // N per cm of overlap
 const GEAR_K = 2000;      // N per cm of mesh slip at the pitch circle
 const THICK = 0.6;        // half-thickness of a rod for collisions, cm
 // SAM's hardiness: approach speeds (cm/s) that knock him out. A free fall of
-// h cm lands at sqrt(2*981*h): 265 is about 36 cm, so he walks away from 1.5x
+// h cm lands at sqrt(2*981*h): 300 is about 46 cm, so he walks away from 2x
 // his 21 cm height and not much more. Heads are softer.
-const KO_BODY = 265, KO_HEAD = 220;
+const KO_BODY = 300, KO_HEAD = 250;
 
-export const massOf = (p) => NODE_MASS + (p.mass || 0);
+// kg: an exact mass for small parts (a 0.7 g Pez). Otherwise a joint is 50 g plus any weight hung on it.
+export const massOf = (p) => p.kg != null ? Math.max(p.kg, 1e-5) : NODE_MASS + (p.mass || 0);
 export const inertiaOf = (p) => Math.max(0.5 * Math.max(p.mass || 0, 0.2) * p.wheel.R ** 2, 0.01);
 const kOf = (l) => l.k ?? LINK_TYPES[l.type].k;
 const kFor = (l, rest) => kOf(l) * 10 / Math.max(rest, 1); // k is per 10 cm of length
-const keff = (l) => kFor(l, l.rest);
+// Band: loops x 2 strands, neo-Hookean F = A G (lam - 1/lam^2), lam = length / flat length.
+const bandOf = (l) => BANDS[l.size || '16'] || BANDS['16'];
+const bandA = (l) => { const b = bandOf(l); return (l.loops || 1) * 2 * b.w * b.t * RUBBER_G; }; // N per unit of the curve
+export const bandRest = (l) => bandOf(l).L;
+const keff = (l) => LINK_TYPES[l.type].band ? bandA(l) * 3 / Math.max(l.rest, 0.5) : kFor(l, l.rest); // steepest slope, for damping and step size
 export const isRigid = (l) => !!LINK_TYPES[l.type].rigid;
 const X = (pos, j) => pos[j].x ?? pos[j][0], Y = (pos, j) => pos[j].y ?? pos[j][1];
 
@@ -86,12 +91,28 @@ export function ropeTensions(m, link) {
 export function linkForce(m, link) {
   if (link.type === 'rope') return Math.max(0, ...ropeTensions(m, link).map((s) => s.T));
   const stretch = linkLength(m, link) - link.rest;
+  if (LINK_TYPES[link.type].band) { const lam = 1 + stretch / link.rest; return lam > 1 ? bandA(link) * (lam - 1 / (lam * lam)) : 0; }
   if (LINK_TYPES[link.type].tensionOnly && stretch < 0) return 0;
   return keff(link) * stretch;
 }
 
 // One step. Returns the largest node speed.
-export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic = false } = {}) {
+// Energy now (J): stored in springs, elastics, bands and ropes; moving (kinetic).
+export function energy(m) {
+  let stored = 0, moving = 0;
+  for (const l of m.links) {
+    if (l.hidden || l.bone) continue;
+    if (l.type === 'rope') { const rs = spanRests(m, l); l.spans.forEach((s, k) => { const x = spanLen(m, l, s) - rs[k]; if (x > 0) stored += 0.5 * kFor(l, s.rest) * x * x; }); continue; }
+    const x = linkLength(m, l) - l.rest;
+    if (LINK_TYPES[l.type].band) { const lam = 1 + x / l.rest; if (lam > 1) stored += bandA(l) * l.rest * (lam * lam / 2 + 1 / lam - 1.5); }
+    else if (!(LINK_TYPES[l.type].tensionOnly && x < 0)) stored += 0.5 * keff(l) * x * x;
+  }
+  for (const p of m.nodes) { if (p.fig) continue; moving += 0.5 * massOf(p) * ((p.vx || 0) ** 2 + (p.vy || 0) ** 2) / 1e4; if (p.wheel) moving += 0.5 * inertiaOf(p) * p.wheel.w ** 2 / 1e4; }
+  return { stored: stored / 100, moving }; // N*cm to J; kg*cm^2/s^2 to J
+}
+export const keOf = (p) => 0.5 * massOf(p) * ((p.vx || 0) ** 2 + (p.vy || 0) ** 2) / 1e4;
+
+export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic = false, air = false } = {}) {
   const nodes = m.nodes, N = nodes.length, figs = m.figs || {};
   const fx = new Float64Array(N), fy = new Float64Array(N), tq = new Float64Array(N);
   const frozen = (p) => p.held || (!dynamic && p.prop);
@@ -108,7 +129,7 @@ export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic 
   for (let i = 0; i < N; i++) {
     const p = nodes[i];
     p.contact = false; p.cmu = 0;
-    if (gravity && p.mass) fy[i] += p.mass * G;
+    const wkg = p.kg ?? p.mass; if (gravity && wkg) fy[i] += wkg * G;
     if (p.force) { fx[i] += p.force[0]; fy[i] += p.force[1]; }
   }
 
@@ -134,6 +155,12 @@ export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic 
   // Links. Within a span a rope pulls each node along both neighbouring
   // segments, so an ideal pulley node gets the vector sum.
   const broken = [];
+  // Catches let go at their time, or all at once when fired (Enter).
+  if (dynamic && m.links.some((l) => l.latch && (m.fire || (m.time || 0) >= (l.fireAt ?? 0.3)))) {
+    m.links = m.links.filter((l) => !(l.latch && (m.fire || (m.time || 0) >= (l.fireAt ?? 0.3))));
+    if (m.firedAt == null) m.firedAt = m.time || 0;
+  }
+  m.fire = false;
   for (let li = 0; li < m.links.length; li++) {
     const link = m.links[li], P = link.path;
     if (link.type === 'rope') {
@@ -163,6 +190,7 @@ export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic 
     if (dynamic && !(LINK_TYPES[link.type].tensionOnly && F === 0)) F += 0.6 * Math.sqrt(keff(link) * mminOf(P) / scale) * rate(P, 0, P.length - 1);
     const limit = link.breakAt ?? LINK_TYPES[link.type].breakAt;
     if (dynamic && limit && Math.abs(F) > limit) { broken.push(li); continue; }
+    if (dynamic && LINK_TYPES[link.type].band && linkLength(m, link) > BAND_BREAK * link.rest) { broken.push(li); continue; }
     if (F) for (let s = 1; s < P.length; s++) pull(P[s - 1], P[s], F);
   }
   if (broken.length) {
@@ -194,6 +222,15 @@ export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic 
       const dx = B.x - A.x, dy = B.y - A.y, d = Math.hypot(dx, dy) || 1, tx = -dy / d, ty = dx / d;
       fx[g.a] -= F * tx; fy[g.a] -= F * ty; fx[g.b] += F * tx; fy[g.b] += F * ty;
     }
+  }
+
+  // Air: quadratic drag on anything with a size (r) or a drag figure (cd).
+  // F = 1/2 rho Cd A v^2, rho 1.2 kg/m^3; A from r unless set (cm^2).
+  if (air) for (let i = 0; i < N; i++) {
+    const p = nodes[i]; if (!(p.r > 0 || p.cd) || p.pin || p.on) continue;
+    const v = Math.hypot(p.vx || 0, p.vy || 0); if (v < 1e-3) continue;
+    const A = p.area ?? Math.PI * Math.max(p.r || 0.5, 0.1) ** 2, F = 0.5 * 1.2 * (p.cd ?? 0.5) * A * 1e-4 * (v / 100) ** 2;
+    fx[i] -= F * p.vx / v; fy[i] -= F * p.vy / v;
   }
 
   // Magnets: like poles (same sign) push apart.
@@ -292,6 +329,10 @@ export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic 
     if (frozen(p)) { p.vx = p.vy = 0; continue; }
     if (p.roller) { p.ry = -fy[i]; fy[i] = 0; p.vy = 0; }
     if (p.rail) { p.rx = -fx[i]; fx[i] = 0; p.vx = 0; }
+    if (p.track != null) { // slides along a line at p.track degrees (clockwise from +x)
+      const ux = Math.cos(p.track * Math.PI / 180), uy = Math.sin(p.track * Math.PI / 180), fa = fx[i] * ux + fy[i] * uy, va = (p.vx || 0) * ux + (p.vy || 0) * uy;
+      p.rx = -(fx[i] - fa * ux); p.ry = -(fy[i] - fa * uy); fx[i] = fa * ux; fy[i] = fa * uy; p.vx = va * ux; p.vy = va * uy;
+    }
     const mi = massOf(p);
     p.vx = ((p.vx || 0) + fx[i] / mi * dt * scale) * damping;
     p.vy = ((p.vy || 0) + fy[i] / mi * dt * scale) * damping;
@@ -316,7 +357,13 @@ export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic 
 
 // Step size for stability: the lightest thing on the stiffest spring.
 export function stableDt(m, scale = 1) {
-  let kmax = Math.max(CONTACT_K, GEAR_K * 2);
-  for (const l of m.links) kmax = Math.max(kmax, l.type === 'rope' && l.spans ? Math.max(...l.spans.map((s) => kFor(l, s.rest) * 2)) : keff(l) * 2);
-  return 0.4 * Math.sqrt(NODE_MASS / (kmax * scale));
+  // Smallest of sqrt(m / k) over every spring, using the masses it actually joins.
+  let r = NODE_MASS / Math.max(CONTACT_K, GEAR_K * 2);
+  for (const l of m.links) {
+    const k = l.type === 'rope' && l.spans ? Math.max(...l.spans.map((s) => kFor(l, s.rest))) : keff(l);
+    const mm = Math.min(...l.path.map((j) => m.nodes[j]?.on ? NODE_MASS : massOf(m.nodes[j] || {})));
+    r = Math.min(r, mm / (k * 2));
+  }
+  for (const p of m.nodes) if (p.r > 0) r = Math.min(r, massOf(p) / (CONTACT_K * 2));
+  return 0.4 * Math.sqrt(r / scale);
 }

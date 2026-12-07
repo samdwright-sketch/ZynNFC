@@ -3,9 +3,9 @@
 // Edit mode: what you draw is the unloaded shape (kept in `drawn`) and the
 // solver shows the static answer live. Play: real time; Stop restores.
 
-import { LINK_TYPES, TOOLS, PRESETS, stickman, anvil, boulder } from './parts.js';
+import { LINK_TYPES, TOOLS, PRESETS, BANDS, stickman, anvil, boulder } from './parts.js';
 import { MATERIALS, nodeMat } from './materials.js';
-import { step, stableDt, linkForce, linkLength, prepRope, ropeTensions } from './sim.js';
+import { step, stableDt, linkForce, linkLength, prepRope, ropeTensions, energy, keOf, bandRest } from './sim.js';
 import { icon } from './icons.js';
 
 const $ = (id) => document.getElementById(id);
@@ -15,7 +15,7 @@ const GROUND_Y = 40;
 const COL = { tension: '#7fd4ff', compress: '#ff8a7a', react: '#9cff8a', push: '#ffd166', ink: '#dcecff', muted: '#7d9cc0', sel: '#ffd166' };
 
 let model = blank(), drawn = [];
-let tool = 'select', playing = false, playSave = null, gravity = true, showForces = true, snapOn = true;
+let tool = 'select', playing = false, playSave = null, gravity = true, showForces = true, snapOn = true, air = false;
 let view = { x: 0, y: 0, s: 8 };
 let sel = new Set(), selLink = -1, drag = null, ropePath = null, hover = null, hoverTg = null, clip = null, mods = {};
 const groupPick = TOOLS.map((g) => g[0].id); // the tool each rail flyout shows
@@ -25,7 +25,7 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
 
 // ---------- Model ----------
 function snapshot() { drawn = model.nodes.map((p) => [p.x, p.y]); }
-function restOf(l) { const L = linkLength(model, l, drawn); if (l.type === 'rope') { l.rest = L; prepRope(model, l, drawn); } else { delete l.spans; delete l.wraps; } return L; }
+function restOf(l) { if (LINK_TYPES[l.type].band) { delete l.spans; return bandRest(l); } const L = linkLength(model, l, drawn); if (l.type === 'rope') { l.rest = L; prepRope(model, l, drawn); } else { delete l.spans; delete l.wraps; } return L; }
 const reprep = () => model.links.forEach((l) => { if (l.type === 'rope') prepRope(model, l, drawn); });
 function addNode(x, y, o = {}) { model.nodes.push({ x, y, vx: 0, vy: 0, ...o }); drawn.push([x, y]); return model.nodes.length - 1; }
 function addLink(type, path, o = {}) { const l = { type, path, ...o }; l.rest = restOf(l); model.links.push(l); return l; }
@@ -211,7 +211,7 @@ cv.addEventListener('pointerdown', (e) => {
     return;
   }
   if (T === 'force') { drag = { kind: 'force', i: resolve(target(sx, sy)), cur: [sx, sy] }; return; }
-  if (T === 'rope') {
+  if (T === 'rope' || T === 'band') {
     const tg = target(sx, sy, ropePath ? ropePath[ropePath.length - 1] : -1);
     if (ropePath && tg.kind === 'node' && tg.i === ropePath[ropePath.length - 1]) { finishRope(); return; }
     const j = resolve(tg); (ropePath ||= []).push(j); return;
@@ -243,7 +243,7 @@ function startMove(sx, sy) {
   drag = { kind: 'move', sx, sy, orig: new Map([...sel].map((i) => [i, [...drawn[i]]])), anchor: [...sel][0] };
   if (playing) sel.forEach((i) => { model.nodes[i].held = true; });
 }
-function finishRope() { if (ropePath && ropePath.length > 1) addLink('rope', ropePath); ropePath = null; }
+function finishRope() { if (ropePath && ropePath.length > 1) addLink(tool === 'band' ? 'band' : 'rope', ropePath, tool === 'band' ? { size: '16', loops: 1 } : {}); ropePath = null; }
 
 cv.addEventListener('pointermove', (e) => {
   const [sx, sy] = pos(e); hover = [sx, sy]; mods = { shift: e.shiftKey, alt: e.altKey };
@@ -307,6 +307,7 @@ addEventListener('keydown', (e) => {
   if (ctrl && k === 'a') { e.preventDefault(); model.nodes.forEach((_, i) => sel.add(i)); return; }
   if (ctrl) return;
   if (k === ' ') { e.preventDefault(); togglePlay(); return; }
+  if (k === 'enter' && playing) { model.fire = true; return; }
   if (k === 'escape') { ropePath = null; sel.clear(); selLink = -1; hideMenus(); renderInspector(); return; }
   if (k === 'enter') { finishRope(); return; }
   if ((k === 'delete' || k === 'backspace') && editing()) { record(); if (sel.size) removeNodes(sel); else if (selLink >= 0) { model.links.splice(selLink, 1); selLink = -1; } return; }
@@ -360,6 +361,11 @@ function nodeItems(i) {
   if (p.force) items.push({ ic: 'force', t: 'No push', fn: () => { p.force = null; } });
   items.push({ ic: 'boulder', t: p.r ? 'Not solid' : 'Solid (collides)', fn: () => { p.r = p.r ? 0 : 1; } });
   if (p.r) items.push(matItem(p));
+  items.push({ sep: 1 },
+    { ic: 'mass', t: p.kg != null ? `Mass ${+(p.kg * 1000).toFixed(2)} g…` : 'Exact mass…', fn: async () => { const v = await ask('Mass in grams (blank: a plain joint)', p.kg != null ? +(p.kg * 1000).toFixed(3) : ''); if (v === null) return; if (v === '' ) delete p.kg; else if (+v > 0) { p.kg = +v / 1000; delete p.mass; } } },
+    { ic: 'trace', t: p.trace ? 'Stop tracing' : 'Trace path', fn: () => { if (p.trace) delete p.trace; else p.trace = true; } },
+    ...(p.r ? [{ ic: 'air', t: `Drag Cd ${p.cd ?? 0.5}…`, fn: async () => { const v = await ask('Drag coefficient Cd (sphere 0.47, cube 1.05, bolt 0.3)', p.cd ?? 0.5); if (v !== null && +v >= 0) p.cd = +v; } }] : []),
+    { ic: 'track', t: p.track != null ? `Slides at ${p.track}°…` : 'Slide along a line…', fn: async () => { const v = await ask('Track angle in degrees, clockwise from right (blank: none)', p.track ?? 0); if (v === null) return; p.pin = p.roller = p.rail = false; if (v === '') delete p.track; else p.track = +v; } });
   return items;
 }
 // Material list for a menu. pick(key) sets it; only ground surfaces for the ground.
@@ -377,6 +383,11 @@ function linkItems(k) {
     ...(LINK_TYPES[l.type].mat && l.type !== 'rod' ? [{ ic: 'material', t: `${matLabel(l.mat || LINK_TYPES[l.type].mat)}…`, fn: () => matItems(l.mat || LINK_TYPES[l.type].mat, (m) => { if (m === LINK_TYPES[l.type].mat) delete l.mat; else l.mat = m; }) }] : []),
     ...(LINK_TYPES[l.type].rigid ? [{ ic: 'walk', t: l.ghost ? 'Make solid' : 'Make pass-through', fn: () => { if (l.ghost) delete l.ghost; else l.ghost = true; } }] : []),
     { ic: 'bridge', t: l.breakAt ? `Strength ${l.breakAt} N…` : 'Set strength…', fn: async () => { const v = await ask('Snaps above N (0 = never)', l.breakAt || 0); if (v !== null) { if (+v > 0) l.breakAt = +v; else delete l.breakAt; } } },
+    ...(LINK_TYPES[l.type].band ? [
+      { ic: 'band', t: `Size ${BANDS[l.size || '16'].label || '#' + (l.size || '16')}…`, fn: () => [{ hd: 'Band size' }, ...Object.entries(BANDS).map(([key, b]) => ({ ic: 'band', t: b.label || '#' + key, k: `${(b.L * 10).toFixed(0)}×${b.w} mm`, on: key === (l.size || '16'), fn: () => { l.size = key; l.rest = bandRest(l); } }))] },
+      { ic: 'band', t: `Loops ×${l.loops || 1}…`, fn: async () => { const v = await ask('Loops side by side', l.loops || 1); if (v !== null && +v >= 1) l.loops = Math.round(+v); } }] :
+      [{ ic: 'latch', t: l.latch ? 'Not a catch' : 'Catch (lets go on fire)', fn: () => { if (l.latch) { delete l.latch; delete l.fireAt; } else l.latch = true; } },
+       ...(l.latch ? [{ ic: 'latch', t: `Lets go at ${l.fireAt ?? 0.3} s…`, fn: async () => { const v = await ask('Lets go this long into Play (s)', l.fireAt ?? 0.3); if (v !== null && +v >= 0) l.fireAt = +v; } }] : [])]),
     { ic: 'clear', t: 'Delete', k: 'Del', fn: () => { model.links.splice(k, 1); selLink = -1; } }];
 }
 const matItem = (p) => ({ ic: 'material', t: `${matLabel(nodeMat(p))}…`, fn: () => matItems(nodeMat(p), (m) => { p.mat = m; }) });
@@ -699,13 +710,15 @@ function draw() {
   grid(w, h); drawGround(w);
   for (const p of model.nodes) if (p.wheel && !p.shape) drawWheel(p);
   for (const g of model.belts || []) drawBelt(g);
+  drawTraces();
 
   model.links.forEach((l, k) => {
     if (l.hidden || l.bone) return;
     const T0 = LINK_TYPES[l.type], T = l.mat && l.mat !== T0.mat ? { ...T0, color: MATERIALS[l.mat].color } : T0, F = linkForce(model, l);
     const col = (showForces && forceColor(F)) || T.color;
     ctx.strokeStyle = col; ctx.lineCap = 'round'; ctx.lineWidth = T.width + (showForces ? Math.min(5, Math.abs(F) / 50) : 0);
-    ctx.setLineDash(l.ghost ? [6, 3] : T.dash || []);
+    ctx.setLineDash(l.ghost ? [6, 3] : l.latch ? [2, 2] : T.dash || []);
+    if (l.latch && !(showForces && forceColor(F))) ctx.strokeStyle = '#ff6b6b';
     const pts = l.path.map((j) => toS(model.nodes[j].x, model.nodes[j].y));
     if (l.type === 'rope' && l.path.some((j) => model.nodes[j].wheel)) {
       const rp = ropePoints(l);
@@ -793,19 +806,45 @@ function hold() {
   if (playing) { if (!drag.delta) return; for (const [i, o] of drag.orig) { const p = model.nodes[i]; p.x = o[0] + drag.delta[0]; p.y = o[1] + drag.delta[1]; p.vx = p.vy = 0; } }
   else for (const i of drag.orig.keys()) { const p = model.nodes[i]; p.x = drawn[i][0]; p.y = drawn[i][1]; p.vx = p.vy = 0; }
 }
+let traces = new Map(), E0 = 0;
+const fmtJ = (j) => j < 1 ? `${(j * 1000).toFixed(0)} mJ` : `${j.toFixed(2)} J`;
+const fmtL = (cm) => Math.abs(cm) >= 100 ? `${(cm / 100).toFixed(2)} m` : `${cm.toFixed(1)} cm`;
+// Traced paths: the line, its top, and how far, how fast, and what share of the stored energy it got.
+function drawTraces() {
+  for (const [i, t] of traces) {
+    if (t.pts.length < 2) continue;
+    ctx.strokeStyle = COL.accent || '#ffd166'; ctx.lineWidth = 1; ctx.setLineDash([3, 3]); ctx.beginPath();
+    t.pts.forEach((q, n) => { const s = toS(q[0], q[1]); n ? ctx.lineTo(...s) : ctx.moveTo(...s); }); ctx.stroke(); ctx.setLineDash([]);
+    const top = t.pts.reduce((a, q) => q[1] < a[1] ? q : a), [tx, ty] = toS(...top);
+    ctx.fillStyle = '#ffd166'; ctx.beginPath(); ctx.arc(tx, ty, 2.5, 0, 7); ctx.fill();
+    const end = t.pts[t.pts.length - 1], [ex, ey] = toS(...end);
+    const share = E0 > 0 ? ` · ${(100 * t.kemax / E0).toFixed(1)}% of ${fmtJ(E0)}` : '';
+    const txt = `${(t.vmax / 100).toFixed(2)} m/s · ↔ ${fmtL(t.land ?? end[0] - t.x0)}${t.land != null ? ' landed' : ''} · ↑ ${fmtL(t.y0 - t.ymin)}${share}`;
+    ctx.font = '10px "Space Mono", monospace'; const tw = ctx.measureText(txt).width;
+    label(Math.max(tw / 2 + 4, Math.min(cv.clientWidth - tw / 2 - 4, ex)), ey - 12, txt, '#ffd166');
+  }
+}
 function frame(now) {
   const real = Math.min(1 / 30, (now - last) / 1000); last = now;
   if (model.nodes.length) {
     const t0 = performance.now();
     if (playing) {
       const dt = stableDt(model, 100); let simT = 0;
-      while (simT < real && performance.now() - t0 < 12) { step(model, dt, { gravity, damping: 0.99995, scale: 100, dynamic: true }); hold(); simT += dt; }
+      while (simT < real && performance.now() - t0 < 12) { step(model, dt, { gravity, damping: 1, scale: 100, dynamic: true, air }); hold(); simT += dt; }
     } else {
       const dt = stableDt(model, 1);
       for (let i = 0; i < 4000 && performance.now() - t0 < 8; i++) { step(model, dt, { gravity, damping: 0.9 }); hold(); }
     }
   }
+  if (playing) for (const [i, t] of traces) {
+    const p = model.nodes[i]; if (!p) continue;
+    const last = t.pts[t.pts.length - 1]; if (Math.hypot(p.x - last[0], p.y - last[1]) > 0.2) t.pts.push([p.x, p.y]);
+    if (!p.contact) t.airT = (t.airT || 0) + 1 / 60; else if (t.airT > 0.05 && t.land == null) t.land = p.x - t.x0; // first touchdown after flight
+    t.ymin = Math.min(t.ymin, p.y); t.vmax = Math.max(t.vmax, Math.hypot(p.vx || 0, p.vy || 0)); t.kemax = Math.max(t.kemax, keOf(p));
+  }
   draw(); inspectorLive();
+  const en = model.nodes.length ? energy(model) : null;
+  $('energy').textContent = en ? `${fmtJ(en.stored)} stored${playing ? ` · ${fmtJ(en.moving)} moving` : ''}` : '';
   $('clock').textContent = playing ? `${(model.time || 0).toFixed(2)} s` : '';
   requestAnimationFrame(frame);
 }
@@ -816,7 +855,8 @@ function togglePlay() {
     if (drag) return;
     playSave = { model: clone(model), drawn: clone(drawn) };
     model.time = 0; model.nodes.forEach((p) => { p.vx = p.vy = 0; });
-    playing = true;
+    traces = new Map(); model.nodes.forEach((p, i) => { if (p.trace) traces.set(i, { pts: [[p.x, p.y]], x0: p.x, y0: p.y, ymin: p.y, vmax: 0, kemax: 0 }); });
+    E0 = energy(model).stored; playing = true;
   } else {
     playing = false; model = playSave.model; drawn = playSave.drawn; model.time = 0;
     for (const f of Object.values(model.figs)) { f.ko = false; delete f.limp; }
@@ -840,7 +880,7 @@ function openLib() {
   const r = $('libBtn').getBoundingClientRect(); showPop(el, r.right - 280, r.bottom + 4);
 }
 
-const icons = { undoBtn: 'undo', redoBtn: 'redo', libBtn: 'library', save: 'save', open: 'open', copyJson: 'copy', pasteJson: 'paste', clear: 'clear', grav: 'gravity', forces: 'forces', snap: 'snap', groundBtn: 'ground', unload: 'unload', fit: 'fit' };
+const icons = { fire: 'fire', air: 'air', undoBtn: 'undo', redoBtn: 'redo', libBtn: 'library', save: 'save', open: 'open', copyJson: 'copy', pasteJson: 'paste', clear: 'clear', grav: 'gravity', forces: 'forces', snap: 'snap', groundBtn: 'ground', unload: 'unload', fit: 'fit' };
 for (const [id, ic] of Object.entries(icons)) $(id).innerHTML = icon(ic);
 $('libBtn').onclick = (e) => { e.stopPropagation(); $('lib').style.display === 'block' ? hideMenus() : openLib(); };
 $('play').onclick = togglePlay;
@@ -849,6 +889,8 @@ $('redoBtn').onclick = redo;
 $('grav').onclick = () => { gravity = !gravity; syncChrome(); };
 $('forces').onclick = () => { showForces = !showForces; syncChrome(); };
 $('snap').onclick = () => { snapOn = !snapOn; syncChrome(); };
+$('fire').onclick = () => { if (playing) model.fire = true; };
+$('air').onclick = () => { air = !air; $('air').classList.toggle('on', air); };
 $('groundBtn').onclick = toggleGround;
 $('unload').onclick = unload;
 $('fit').onclick = fit;

@@ -11,6 +11,15 @@
 // Links can carry breakAt (N): past that, in Play, they snap.
 // Units: 1 grid square = 1 cm, forces in N, masses in kg (g = 9.81).
 
+// Office band sizes: flat length L (cm), width w and thickness t (mm).
+export const BANDS = {
+  '16': { L: 6.35, w: 1.59, t: 0.76 }, '19': { L: 8.9, w: 1.59, t: 0.76 }, '32': { L: 7.6, w: 3.2, t: 0.76 },
+  '33': { L: 8.9, w: 3.2, t: 0.76 }, '64': { L: 8.9, w: 6.35, t: 0.76 }, '117B': { L: 17.8, w: 3.2, t: 0.76 },
+  loop4: { L: 5.1, w: 1.59, t: 0.76, label: '4 in loop' },
+};
+export const RUBBER_G = 0.5; // MPa, shear modulus of band rubber (neo-Hookean)
+export const BAND_BREAK = 6;  // stretch ratio where a band lets go
+
 export const LINK_TYPES = {
   rod:     { label: 'Rod',     k: 4000, tensionOnly: false, color: '#dcecff', width: 3, mat: 'steel' },
   rope:    { label: 'Rope',    k: 3000, tensionOnly: true,  color: '#ffd166', width: 1.5 },
@@ -22,6 +31,9 @@ export const LINK_TYPES = {
   board:   { label: 'Board',   k: 4000, rigid: true, color: '#d9b27a', thick: 1.2, kgcm: 0.02, breakAt: 600, grain: true, mat: 'wood' },
   beam:    { label: 'I-beam',  k: 9000, rigid: true, color: '#9fb4c8', thick: 2, kgcm: 0.06, breakAt: 3000, ibeam: true, mat: 'steel' },
   pipe:    { label: 'Pipe',    k: 6000, rigid: true, color: '#b8c4cf', thick: 1.5, kgcm: 0.02, breakAt: 1500, hollow: true, mat: 'steel' },
+  // Rubber band loops: rest is the band's flat length, not the drawn length, so a
+  // station further back pre-stretches it. Force follows rubber, not Hooke.
+  band:    { label: 'Band',    k: 40, tensionOnly: true, band: true, color: '#ffb347', width: 1.5 },
   cable:   { label: 'Cable',   k: 8000, tensionOnly: true, color: '#c9d1d9', width: 1.5, breakAt: 2000, mat: 'steel' },
 };
 LINK_TYPES.rod.rigid = true;
@@ -42,6 +54,7 @@ export const TOOLS = [
     { id: 'pipe', tip: 'Pipe\nSteel tube. 1500 N.' },
     { id: 'cable', tip: 'Cable\nSteel wire rope. Pulls only, 2000 N.' },
     { id: 'rope', key: 'o', tip: 'Rope · O\nTap nodes in order; middle nodes are pulleys.\nTap the last node again (or Enter) to finish.' },
+    { id: 'band', tip: 'Rubber band\nTap pegs in order; middle ones are pulleys.\nReal rubber curve. Right-click: size, loops.\nRest length is the band\'s own, so where you anchor it sets the pre-stretch.' },
     { id: 'elastic', key: 'e', tip: 'Elastic · E\nStretchy, pulls only.' },
     { id: 'spring', key: 's', tip: 'Spring · S\nPushes and pulls.' },
   ],
@@ -218,6 +231,18 @@ export const PRESETS = [
       const w1 = wheel(m, -60, yAt(y0, -60) - 4, 3, { motor: 1, rpm: 60, tmax: 300 }), w2 = wheel(m, -48, yAt(y0, -48) - 4, 3), top = m.n(-54, yAt(y0, -54) - 11, { mass: 3 });
       m.l('rod', [w1, w2]); m.l('rod', [w1, top]); m.l('rod', [w2, top]); };
     cart(-10, 'ice'); cart(40, 'concrete'); return m; } },
+  { group: 'Launchers', id: 'bandlaunch', name: 'Band launcher (example)', make() {
+    // A carriage on a track, pulled by two #16 loops folded round a muzzle pulley,
+    // held by a catch, throws a 1 g slug off its face. Carriage 15 g: watch where the energy goes.
+    const m = model(120);
+    const floor0 = m.n(-14, 0, { pin: true }), floor1 = m.n(4, 0, { pin: true }); m.l('spar', [floor0, floor1], { mat: 'pla' });
+    const ct = m.n(-10, -1.6, { roller: true, kg: 0.008 }), cb = m.n(-10, 1.2, { roller: true, kg: 0.007 }); m.l('rod', [ct, cb]);
+    m.n(-9.2, -1.0, { r: 0.4, kg: 0.001, mat: 'pla', trace: true, cd: 0.8 }); // the slug, resting on the floor
+    const pulley = wheel(m, 4, 2.4, 0.5, { pin: true, mass: 0.005 }), station = m.n(-4, 2.4, { pin: true });
+    m.l('band', [cb, pulley, station], { size: '16', loops: 2 });
+    const bump = m.n(1.5, 1.8, { pin: true, r: 0.3, mat: 'tpu' });
+    const sear = m.n(-12, 1.2, { pin: true }); m.l('rod', [cb, sear], { latch: true });
+    return m; } },
   { group: 'Stunts', id: 'anvil', name: 'Anvil drop', make() {
     const m = model(0); stickman(m, 0, 0); anvil(m, 0, -70); return m; } },
   { group: 'Stunts', id: 'boulder', name: 'Boulder run', make() {
