@@ -335,7 +335,8 @@ function nodeItems(i) {
     items.push({ hd: 'SAM' },
       { ic: 'walk', t: 'Walk →', fn: () => { f.walk = 25; } }, { ic: 'walk', t: 'Walk ←', fn: () => { f.walk = -25; } },
       { ic: 'walk', t: 'Run →', fn: () => { f.walk = 70; } }, { ic: 'walk', t: 'Run ←', fn: () => { f.walk = -70; } },
-      { ic: 'stop', t: 'Stand', fn: () => { f.walk = 0; } });
+      { ic: 'stop', t: 'Stand', fn: () => { f.walk = 0; } },
+      { ic: 'person', t: `Size ×${f.size || 1}…`, fn: async () => { const v = await ask('Size (1 = 21 cm tall)', f.size || 1); if (v !== null && +v > 0) resizeSam(p.fig, +v); } });
     return items;
   }
   if (p.wheel) {
@@ -412,6 +413,14 @@ function emptyItems(sx, sy) {
     { ic: 'fit', t: 'Fit view', k: 'Z', fn: fit },
     { ic: 'ground', t: model.ground == null ? 'Add ground' : 'Remove ground', fn: toggleGround },
     ...(model.ground != null ? [{ ic: 'material', t: `${matLabel(model.groundMat || 'concrete')}…`, fn: () => matItems(model.groundMat || 'concrete', (m) => { if (m === 'concrete') delete model.groundMat; else model.groundMat = m; }, true) }] : [])];
+}
+// Rebuild SAM at a new size where his feet are, keeping his walk.
+function resizeSam(fig, size) {
+  const feet = model.nodes.filter((q) => q.fig === fig && q.foot), x = (feet[0].x + feet[1].x) / 2, y = Math.max(feet[0].y, feet[1].y) + feet[0].r;
+  const walk = model.figs[fig].walk / Math.sqrt(model.figs[fig].size || 1);
+  removeNodes(new Set(model.nodes.map((q, i) => q.fig === fig ? i : -1).filter((i) => i >= 0)));
+  delete model.figs[fig];
+  stickman({ figs: model.figs, n: (a, b, o) => addNode(a, b, o), l: (t, p, o) => addLink(t, p, o) }, Math.round(x), Math.round(y), walk, size);
 }
 function placePerson(x, y) {
   stickman({ figs: model.figs, n: (a, b, o) => addNode(a, b, o), l: (t, p, o) => addLink(t, p, o) }, Math.round(x), Math.round(y));

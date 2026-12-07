@@ -62,7 +62,7 @@ export const TOOLS = [
     { id: 'motor', key: 'y', tip: 'Motor · Y\nTap a wheel: clockwise, anticlockwise, off.' },
   ],
   [
-    { id: 'person', key: 'u', tip: 'SAM · U\nSubject for Anomaly Modeling: the human element\nof stupidity and squishiness. Right-click to walk or run.' },
+    { id: 'person', key: 'u', tip: 'SAM · U\nSubject for Anomaly Modeling: the human element\nof stupidity and squishiness. Right-click to walk, run or resize.\nOff by default: add him when you want a test dummy.' },
     { id: 'anvil', key: 'a', tip: 'Anvil · A\n30 kg. Waits for Play.' },
     { id: 'boulder', key: 'b', tip: 'Boulder · B\n60 kg, rolls. Waits for Play.' },
   ],
@@ -79,24 +79,24 @@ function model(ground = null, groundMat) {
 // SAM, the Subject for Anomaly Modeling: a stick person who adds the human
 // element of stupidity and squishiness. Feet standing on y. Bones are rods; hidden springs keep
 // them upright until something hits hard enough to snap one.
-export function stickman(m, x, y, walk = 0) {
+export function stickman(m, x, y, walk = 0, size = 1) {
   let id = 0; while (m.figs['f' + id]) id++;
-  const fig = 'f' + id;
-  m.figs[fig] = { walk, ko: false };
-  const o = (role, r, mass, extra = {}) => ({ fig, role, r, mass, ...extra });
-  const y0 = y - 1.6;
-  const fl = m.n(x - 3, y0, o('footL', 1, 0.6, { foot: true }));
-  const fr = m.n(x + 3, y0, o('footR', 1, 0.6, { foot: true }));
-  const hip = m.n(x, y0 - 9, o('hip', 1, 1.5));
-  const neck = m.n(x, y0 - 16, o('neck', 0, 1));
-  const head = m.n(x, y0 - 19.5, o('head', 2.5, 0.8, { head: true }));
-  const hl = m.n(x - 4, y0 - 10, o('handL', 0.8, 0.3));
-  const hr = m.n(x + 4, y0 - 10, o('handR', 0.8, 0.3));
+  const fig = 'f' + id, k = size; // size 1 is 21 cm tall; everything scales, mass by volume
+  m.figs[fig] = { walk: walk * Math.sqrt(k), ko: false, ...(k !== 1 ? { size: k } : {}) };
+  const o = (role, r, mass, extra = {}) => ({ fig, role, r: r * k, mass: +(mass * k ** 3).toFixed(4), ...extra });
+  const y0 = y - 1.6 * k, P = (dx, dy, ...a) => m.n(x + dx * k, y0 + dy * k, o(...a));
+  const fl = P(-3, 0, 'footL', 1, 0.6, { foot: true });
+  const fr = P(3, 0, 'footR', 1, 0.6, { foot: true });
+  const hip = P(0, -9, 'hip', 1, 1.5);
+  const neck = P(0, -16, 'neck', 0, 1);
+  const head = P(0, -19.5, 'head', 2.5, 0.8, { head: true });
+  const hl = P(-4, -10, 'handL', 0.8, 0.3);
+  const hr = P(4, -10, 'handR', 0.8, 0.3);
   const bone = { bone: true };
   for (const [a, b] of [[hip, fl], [hip, fr], [hip, neck], [neck, head], [neck, hl], [neck, hr]]) m.l('rod', [a, b], bone);
-  const post = { hidden: true, breakAt: 400 }; // a hard landing knocks SAM out, not these
+  const post = { hidden: true, breakAt: +(400 * k ** 3).toFixed(1), k: +(120 * k ** 2).toFixed(2) }; // a hard landing knocks SAM out, not these
   for (const [a, b] of [[head, fl], [head, fr], [neck, fl], [neck, fr], [fl, fr]]) m.l('spring', [a, b], post);
-  for (const [a, b] of [[hl, hip], [hr, hip]]) m.l('elastic', [a, b], { hidden: true, k: 20 });
+  for (const [a, b] of [[hl, hip], [hr, hip]]) m.l('elastic', [a, b], { hidden: true, k: +(20 * k ** 2).toFixed(2) });
   return fig;
 }
 export const anvil = (m, x, y) => m.n(x, y, { r: 3, mass: 30, shape: 'anvil', prop: true });

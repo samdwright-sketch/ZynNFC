@@ -11,3 +11,6 @@ SAM (Subject for Anomaly Modeling) walks toward a goal flag and automatically "u
 ## Naming
 - Levels are "Use Cases"; a failed attempt is a "SAM-ple".
 - Level names: Free SAMple (tutorial), SAMple Pleasures (first ride), Play It Again SAM, SAMsonite (carry a load), Uncle SAM Wants You (To Cross This Gap), SAMsara (climb and fall loop), Open SAMe (gate), SAMurai Drop, Yosemite SAM (cliff), SAM Francisco (suspension bridge), SAMple Size of One (one plank), Hoover SAM (dam, needs fluids), SAMwise Decisions (boulder), Green Eggs and SAM (dropped on), SAMbuca Flambe (fire), SAMe Time Next Week (daily), Ma'am, That's SAM (KO cutscene), SAMple Rate (speedrun).
+
+## Level maker
+Like a physics level maker: anyone in PEEN can build a level (terrain, goal, parts budget, locked pieces) and challenge friends. A level can be published only after its maker beats it; the winning run is saved and can be replayed as proof. Leaderboards per level: fewest parts, cheapest, fastest, SAM unharmed.

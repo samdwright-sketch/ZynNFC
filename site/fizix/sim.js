@@ -233,7 +233,7 @@ export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic 
     if (other?.seg) { const [a, b, t] = other.seg; fx[a] -= (1 - t) * Fx; fy[a] -= (1 - t) * Fy; fx[b] -= t * Fx; fy[b] -= t * Fy; }
     else if (other?.node != null) { fx[other.node] -= Fx; fy[other.node] -= Fy; if (nodes[other.node].wheel) tq[other.node] -= nodes[other.node].r * Ft; }
     p.contact = true;
-    if (dynamic && p.fig && figs[p.fig] && -vn > (p.head ? KO_HEAD : KO_BODY)) figs[p.fig].ko = true;
+    if (dynamic && p.fig && figs[p.fig] && -vn > (p.head ? KO_HEAD : KO_BODY) * Math.sqrt(figs[p.fig].size || 1)) figs[p.fig].ko = true; // bigger SAM, same fall in his heights
     return vn;
   }
   for (const i of cols) {
@@ -259,7 +259,7 @@ export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic 
     const dx = p.x - q.x, dy = p.y - q.y, d = Math.hypot(dx, dy);
     if (d >= p.r + q.r || d < 1e-6) continue;
     const vn = -contact(i, dx / d, dy / d, p.r + q.r - d, { node: j }, muOf(nodeMat(p), nodeMat(q)));
-    if (dynamic && q.fig && figs[q.fig] && vn > (q.head ? KO_HEAD : KO_BODY)) figs[q.fig].ko = true; // the other side of the hit
+    if (dynamic && q.fig && figs[q.fig] && vn > (q.head ? KO_HEAD : KO_BODY) * Math.sqrt(figs[q.fig].size || 1)) figs[q.fig].ko = true; // the other side of the hit
   }
 
   // Walking: drive the whole body toward its speed while a foot is down.
