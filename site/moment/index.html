@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#0d1117">
+<title>Moment of Truth</title>
+<link rel="icon" href="../icons/peen-64.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Silkscreen&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+<!-- Moment of Truth: a 2D simple-machines sandbox for PEEN. Draw levers,
+     pulleys, ropes, elastics, springs and magnets, hang weights, and see
+     where the force goes. "Moment" because torque is a moment, and the
+     truth is whether your print holds. -->
+<style>
+  :root { --bg: #0d1117; --panel: #161b22; --line: #30363d; --ink: #e6edf3; --muted: #8b949e; --accent: #f6c453;
+    --tension: #58a6ff; --compress: #ff7b72; --react: #3fb950; --pixel: "Silkscreen", monospace; --mono: "Space Mono", monospace; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font: 13px/1.4 var(--mono); overflow: hidden; }
+  body { display: grid; grid-template-rows: auto auto 1fr auto; height: 100svh; }
+  .peen { display: flex; justify-content: space-between; align-items: center; padding: calc(6px + env(safe-area-inset-top, 0px)) 10px 6px;
+    font: 11px/1 var(--pixel); letter-spacing: .1em; border-bottom: 1px solid var(--line); }
+  .peen a { color: var(--ink); text-decoration: none; padding: 5px 8px; border: 1px solid var(--line); }
+  .peen b { color: var(--accent); font-weight: 400; }
+  .bar { display: flex; gap: 6px; padding: 6px 8px; overflow-x: auto; border-bottom: 1px solid var(--line); background: var(--panel); scrollbar-width: none; }
+  .bar .grp { display: flex; gap: 4px; align-items: center; padding-right: 8px; border-right: 1px solid var(--line); }
+  .bar .grp:last-child { border-right: 0; }
+  .bar .gl { font: 9px var(--pixel); color: var(--muted); writing-mode: vertical-rl; transform: rotate(180deg); }
+  button, select { font: inherit; color: var(--ink); background: #21262d; border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; cursor: pointer; white-space: nowrap; }
+  button.on { background: var(--accent); color: #111; border-color: var(--accent); }
+  button .ic { margin-right: 3px; }
+  #stage { position: relative; min-height: 0; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; }
+  #tip { position: absolute; left: 8px; bottom: 8px; right: 8px; color: var(--muted); font-size: 12px; pointer-events: none; }
+  #note { position: absolute; left: 8px; top: 8px; max-width: min(420px, 70%); background: rgba(22, 27, 34, .9); border: 1px solid var(--line);
+    border-radius: 8px; padding: 8px 10px; font-size: 12px; display: none; }
+  #note b { color: var(--accent); }
+  #insp { position: absolute; right: 8px; top: 8px; width: 230px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+    padding: 10px; display: none; font-size: 12px; }
+  #insp h3 { margin: 0 0 8px; font: 11px var(--pixel); color: var(--accent); }
+  #insp label { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 4px 0; }
+  #insp input[type=number] { width: 80px; font: inherit; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 4px; padding: 3px; }
+  #insp .ro { color: var(--muted); }
+  .foot { display: flex; gap: 6px; align-items: center; padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--line);
+    background: var(--panel); overflow-x: auto; }
+  .foot .sp { flex: 1; }
+  .legend { display: flex; gap: 10px; font-size: 11px; color: var(--muted); white-space: nowrap; }
+  .legend i { display: inline-block; width: 14px; height: 4px; vertical-align: middle; margin-right: 4px; }
+  [data-peen-footer] { font-size: 10px; opacity: .55; white-space: nowrap; }
+</style>
+</head>
+<body>
+<div class="peen"><a href="../hub/">◀ PEEN</a><span><b>MOMENT OF TRUTH</b> · simple machines</span></div>
+<div class="bar" id="tools"></div>
+<div id="stage">
+  <canvas id="cv"></canvas>
+  <div id="note"></div>
+  <div id="insp"></div>
+  <div id="tip"></div>
+</div>
+<div class="foot">
+  <button id="play">⏸ Pause</button>
+  <button id="grav" class="on">⬇ Gravity</button>
+  <button id="labels" class="on">123 Forces</button>
+  <button id="reset" title="Back to how you drew it">↺ Unload</button>
+  <select id="presets"><option value="">Machines…</option></select>
+  <button id="save">💾</button>
+  <button id="load">📂</button>
+  <button id="export" title="Copy JSON">⧉ Copy</button>
+  <button id="clear">🗑</button>
+  <span class="sp"></span>
+  <span class="legend"><span><i style="background:var(--tension)"></i>pull</span><span><i style="background:var(--compress)"></i>push</span><span><i style="background:var(--react)"></i>reaction</span></span>
+  <span data-peen-footer>powered by PEEN-<em>IS</em></span>
+</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
