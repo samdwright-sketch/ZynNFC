@@ -1,10 +1,18 @@
-// Fizix: the solver. One spring network, two modes:
+// Fizix: the solver. One spring network plus rigid wheels, two modes:
 //   edit   heavy damping, so it relaxes to the static answer (link forces and
 //          support reactions) while you draw; props (anvils, boulders) wait
 //   play   real time and real inertia, with contacts, friction, breaking
-//          links and walking people
-// Positions are cm, masses kg, forces N. In play, accelerations are scaled
-// x100 so 9.81 m/s^2 is 981 cm/s^2. Good for seeing where load goes; not FEA.
+//          links, motors and walking people
+// Positions are cm, masses kg, forces N, torques N*cm. In play, accelerations
+// are scaled x100 so 9.81 m/s^2 is 981 cm/s^2. Good for seeing where load
+// goes; not FEA.
+//
+// Wheels live on their hub node: p.wheel = { R, ang, w, motor, rpm, tmax,
+// fric, gear }. Angle grows clockwise on screen. A joint with p.on = { hub,
+// rr, phi } rides on that wheel's rim (cranks). m.meshes and m.belts couple
+// two hubs. A rope passing over (or ending at) a wheel grips it: the rope is
+// split into spans there, each with its own tension, and turning the wheel
+// pays rope from one span to the next.
 
 import { LINK_TYPES } from './parts.js';
 
@@ -13,24 +21,70 @@ const NODE_MASS = 0.05;   // every joint weighs a little so it can move
 const MAG_K = 900;        // magnet strength, N*cm^2 per unit pole squared
 const MAG_SOFT = 4;       // cm, keeps the force finite when poles touch
 const CONTACT_K = 2000;   // N per cm of overlap
+const GEAR_K = 2000;      // N per cm of mesh slip at the pitch circle
 const MU = 0.6;           // friction between anything and anything, for now
 const THICK = 0.6;        // half-thickness of a rod for collisions, cm
+// SAM's hardiness: approach speeds (cm/s) that knock him out. A free fall of
+// h cm lands at sqrt(2*981*h): 265 is about 36 cm, so he walks away from 1.5x
+// his 21 cm height and not much more. Heads are softer.
+const KO_BODY = 265, KO_HEAD = 220;
 
 export const massOf = (p) => NODE_MASS + (p.mass || 0);
+export const inertiaOf = (p) => Math.max(0.5 * Math.max(p.mass || 0, 0.2) * p.wheel.R ** 2, 0.01);
 const kOf = (l) => l.k ?? LINK_TYPES[l.type].k;
-const keff = (l) => kOf(l) * 10 / Math.max(l.rest, 1); // k is per 10 cm of length
+const kFor = (l, rest) => kOf(l) * 10 / Math.max(rest, 1); // k is per 10 cm of length
+const keff = (l) => kFor(l, l.rest);
+export const isRigid = (l) => !!LINK_TYPES[l.type].rigid;
+const X = (pos, j) => pos[j].x ?? pos[j][0], Y = (pos, j) => pos[j].y ?? pos[j][1];
 
 export function linkLength(m, link, pos = m.nodes) {
   let L = 0;
-  for (let i = 1; i < link.path.length; i++) {
-    const a = pos[link.path[i - 1]], b = pos[link.path[i]];
-    L += Math.hypot((b.x ?? b[0]) - (a.x ?? a[0]), (b.y ?? b[1]) - (a.y ?? a[1]));
-  }
+  for (let i = 1; i < link.path.length; i++) L += Math.hypot(X(pos, link.path[i]) - X(pos, link.path[i - 1]), Y(pos, link.path[i]) - Y(pos, link.path[i - 1]));
   return L;
 }
 
-// Force (N) a link carries: + tension, - compression. Spring part only.
+// Split a rope at its wheels. Rest length is shared out in proportion to the
+// drawn spans, with every wheel at angle 0.
+export function prepRope(m, link, pos = m.nodes) {
+  const P = link.path, cuts = [0];
+  for (let i = 1; i < P.length - 1; i++) if (m.nodes[P[i]]?.wheel) cuts.push(i);
+  cuts.push(P.length - 1);
+  const seg = (a, b) => { let L = 0; for (let i = a + 1; i <= b; i++) L += Math.hypot(X(pos, P[i]) - X(pos, P[i - 1]), Y(pos, P[i]) - Y(pos, P[i - 1])); return L; };
+  const lens = cuts.slice(0, -1).map((c, k) => seg(c, cuts[k + 1])), total = lens.reduce((a, b) => a + b, 0) || 1;
+  link.spans = lens.map((L, k) => ({ a: cuts[k], b: cuts[k + 1], rest: L * link.rest / total }));
+  link.wraps = [];
+  cuts.forEach((pi) => {
+    if (!m.nodes[P[pi]]?.wheel) return;
+    let sgn = 1;
+    if (pi > 0 && pi < P.length - 1) {
+      const ax = X(pos, P[pi - 1]), ay = Y(pos, P[pi - 1]), hx = X(pos, P[pi]), hy = Y(pos, P[pi]), bx = X(pos, P[pi + 1]), by = Y(pos, P[pi + 1]);
+      sgn = (hx - ax) * (by - hy) - (hy - ay) * (bx - hx) > 0 ? 1 : -1;
+    } else sgn = link.endSgn?.[pi ? 1 : 0] ?? 1;
+    link.wraps.push({ pi, sgn });
+  });
+}
+// Current rest length of each span, and how it changes per radian of each wheel.
+function spanRests(m, link) {
+  if (!link.spans) prepRope(m, link);
+  const rests = link.spans.map((s) => s.rest);
+  for (const { pi, sgn } of link.wraps) {
+    const w = m.nodes[link.path[pi]].wheel; if (!w) continue;
+    link.spans.forEach((s, k) => { if (s.b === pi) rests[k] += sgn * w.R * w.ang; if (s.a === pi) rests[k] -= sgn * w.R * w.ang; });
+  }
+  return rests.map((r) => Math.max(r, 0.2));
+}
+function spanLen(m, link, s) { let L = 0; const P = link.path; for (let i = s.a + 1; i <= s.b; i++) L += Math.hypot(m.nodes[P[i]].x - m.nodes[P[i - 1]].x, m.nodes[P[i]].y - m.nodes[P[i - 1]].y); return L; }
+
+// Tension in each span of a rope (spring part), for drawing and readouts.
+export function ropeTensions(m, link) {
+  const rests = spanRests(m, link);
+  return link.spans.map((s, k) => ({ ...s, T: Math.max(0, kFor(link, s.rest) * (spanLen(m, link, s) - rests[k])) }));
+}
+
+// Force (N) a link carries: + tension, - compression. Spring part only; a
+// rope reports its tightest span.
 export function linkForce(m, link) {
+  if (link.type === 'rope') return Math.max(0, ...ropeTensions(m, link).map((s) => s.T));
   const stretch = linkLength(m, link) - link.rest;
   if (LINK_TYPES[link.type].tensionOnly && stretch < 0) return 0;
   return keff(link) * stretch;
@@ -39,8 +93,17 @@ export function linkForce(m, link) {
 // One step. Returns the largest node speed.
 export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic = false } = {}) {
   const nodes = m.nodes, N = nodes.length, figs = m.figs || {};
-  const fx = new Float64Array(N), fy = new Float64Array(N);
+  const fx = new Float64Array(N), fy = new Float64Array(N), tq = new Float64Array(N);
   const frozen = (p) => p.held || (!dynamic && p.prop);
+
+  // Rim joints ride their wheel.
+  for (const p of nodes) {
+    if (!p.on) continue;
+    const h = nodes[p.on.hub]; if (!h?.wheel) { delete p.on; continue; }
+    const a = h.wheel.ang + p.on.phi, rx = p.on.rr * Math.cos(a), ry = p.on.rr * Math.sin(a);
+    p.x = h.x + rx; p.y = h.y + ry;
+    p.vx = (h.vx || 0) - h.wheel.w * ry; p.vy = (h.vy || 0) + h.wheel.w * rx;
+  }
 
   for (let i = 0; i < N; i++) {
     const p = nodes[i];
@@ -49,30 +112,57 @@ export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic 
     if (p.force) { fx[i] += p.force[0]; fy[i] += p.force[1]; }
   }
 
-  // Links. A rope pulls each node along both neighbouring segments, so a
-  // pulley node gets the vector sum: that is the whole pulley model.
+  if (gravity) for (const l of m.links) { // members weigh something
+    const kg = LINK_TYPES[l.type].kgcm; if (!kg) continue;
+    const W = kg * l.rest * G / l.path.length; for (const j of l.path) fy[j] += W;
+  }
+  const pull = (ia, ib, F) => {
+    const a = nodes[ia], b = nodes[ib], dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1e-6;
+    fx[ia] += F * dx / d; fy[ia] += F * dy / d; fx[ib] -= F * dx / d; fy[ib] -= F * dy / d;
+  };
+  const rate = (P, a, b) => { // how fast this run of path is getting longer
+    let Ldot = 0;
+    for (let s = a + 1; s <= b; s++) {
+      const A = nodes[P[s - 1]], B = nodes[P[s]], dx = B.x - A.x, dy = B.y - A.y, d = Math.hypot(dx, dy) || 1e-6;
+      Ldot += ((B.vx || 0) - (A.vx || 0)) * dx / d + ((B.vy || 0) - (A.vy || 0)) * dy / d;
+    }
+    return Ldot;
+  };
+  const mminOf = (P) => Math.min(...P.map((j) => massOf(nodes[j])));
+
+  // Links. Within a span a rope pulls each node along both neighbouring
+  // segments, so an ideal pulley node gets the vector sum.
   const broken = [];
   for (let li = 0; li < m.links.length; li++) {
-    const link = m.links[li];
-    let F = linkForce(m, link);
-    if (dynamic && !(LINK_TYPES[link.type].tensionOnly && F === 0)) {
-      let Ldot = 0, mmin = Infinity;
-      for (let s = 1; s < link.path.length; s++) {
-        const a = nodes[link.path[s - 1]], b = nodes[link.path[s]];
-        const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1e-6;
-        Ldot += ((b.vx || 0) - (a.vx || 0)) * dx / d + ((b.vy || 0) - (a.vy || 0)) * dy / d;
-        mmin = Math.min(mmin, massOf(a), massOf(b));
+    const link = m.links[li], P = link.path;
+    if (link.type === 'rope') {
+      const rests = spanRests(m, link), Ts = [];
+      let worst = 0;
+      link.spans.forEach((s, k) => {
+        // stiffness as drawn, so a reeling winch stays stable
+        const kk = kFor(link, s.rest), stretch = spanLen(m, link, s) - rests[k];
+        let T = stretch > 0 ? kk * stretch : 0;
+        if (dynamic && T > 0) {
+          let paid = 0; // rope paid in or out by the wheels at this span's ends
+          for (const { pi, sgn } of link.wraps) { const w = nodes[P[pi]].wheel; if (s.b === pi) paid += sgn * w.R * w.w; if (s.a === pi) paid -= sgn * w.R * w.w; }
+          T = Math.max(0, T + 0.6 * Math.sqrt(kk * mminOf(P.slice(s.a, s.b + 1)) / scale) * (rate(P, s.a, s.b) - paid));
+        }
+        Ts.push(T); worst = Math.max(worst, T);
+      });
+      const limit = link.breakAt ?? LINK_TYPES[link.type].breakAt;
+      if (dynamic && limit && worst > limit) { broken.push(li); continue; }
+      link.spans.forEach((s, k) => { if (Ts[k]) for (let i = s.a + 1; i <= s.b; i++) pull(P[i - 1], P[i], Ts[k]); });
+      for (const { pi, sgn } of link.wraps) { // gripping torque on each wheel
+        const w = nodes[P[pi]].wheel;
+        link.spans.forEach((s, k) => { if (s.b === pi) tq[P[pi]] += Ts[k] * sgn * w.R; if (s.a === pi) tq[P[pi]] -= Ts[k] * sgn * w.R; });
       }
-      F += 0.6 * Math.sqrt(keff(link) * mmin / scale) * Ldot;
+      continue;
     }
-    if (dynamic && link.breakAt && Math.abs(F) > link.breakAt) { broken.push(li); continue; }
-    if (!F) continue;
-    for (let s = 1; s < link.path.length; s++) {
-      const ia = link.path[s - 1], ib = link.path[s], a = nodes[ia], b = nodes[ib];
-      const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1e-6;
-      fx[ia] += F * dx / d; fy[ia] += F * dy / d;
-      fx[ib] -= F * dx / d; fy[ib] -= F * dy / d;
-    }
+    let F = linkForce(m, link);
+    if (dynamic && !(LINK_TYPES[link.type].tensionOnly && F === 0)) F += 0.6 * Math.sqrt(keff(link) * mminOf(P) / scale) * rate(P, 0, P.length - 1);
+    const limit = link.breakAt ?? LINK_TYPES[link.type].breakAt;
+    if (dynamic && limit && Math.abs(F) > limit) { broken.push(li); continue; }
+    if (F) for (let s = 1; s < P.length; s++) pull(P[s - 1], P[s], F);
   }
   if (broken.length) {
     for (let k = broken.length - 1; k >= 0; k--) {
@@ -91,6 +181,20 @@ export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic 
     }
   }
 
+  // Gears (opposite turn) and belts (same turn): stiff coupling at the rim.
+  for (const [list, sign] of [[m.meshes || [], 1], [m.belts || [], -1]]) for (const g of list) {
+    const A = nodes[g.a], B = nodes[g.b]; if (!A?.wheel || !B?.wheel) continue;
+    const a = A.wheel, b = B.wheel;
+    const e = a.R * a.ang + sign * b.R * b.ang, edot = a.R * a.w + sign * b.R * b.w;
+    const meff = Math.min(inertiaOf(A) / a.R ** 2, inertiaOf(B) / b.R ** 2);
+    const F = GEAR_K * e + (dynamic ? 0.8 * Math.sqrt(GEAR_K * meff / scale) * edot : 0);
+    tq[g.a] -= F * a.R; tq[g.b] -= sign * F * b.R;
+    if (sign > 0) { // tooth force pushes the hubs sideways too
+      const dx = B.x - A.x, dy = B.y - A.y, d = Math.hypot(dx, dy) || 1, tx = -dy / d, ty = dx / d;
+      fx[g.a] -= F * tx; fy[g.a] -= F * ty; fx[g.b] += F * tx; fy[g.b] += F * ty;
+    }
+  }
+
   // Magnets: like poles (same sign) push apart.
   const mags = [];
   for (let i = 0; i < N; i++) if (nodes[i].magnet) mags.push(i);
@@ -104,7 +208,8 @@ export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic 
 
   // Contacts: penalty springs between colliders (nodes with r) and the
   // ground, rods, and each other. The other side feels the same push, so a
-  // person on a bridge loads the bridge.
+  // person on a bridge loads the bridge. A wheel's contact point moves with
+  // its spin, so friction there turns it: that is rolling.
   const cols = [];
   for (let i = 0; i < N; i++) if (nodes[i].r > 0 && !(!dynamic && nodes[i].prop)) cols.push(i);
   const walking = (p) => p.fig && figs[p.fig] && figs[p.fig].walk && !figs[p.fig].ko;
@@ -112,28 +217,33 @@ export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic 
     const p = nodes[i], mi = massOf(p);
     let ox = 0, oy = 0;
     if (other?.seg) { const [a, b, t] = other.seg; ox = (1 - t) * (nodes[a].vx || 0) + t * (nodes[b].vx || 0); oy = (1 - t) * (nodes[a].vy || 0) + t * (nodes[b].vy || 0); }
-    else if (other?.node != null) { ox = nodes[other.node].vx || 0; oy = nodes[other.node].vy || 0; }
+    else if (other?.node != null) { const q = nodes[other.node]; ox = q.vx || 0; oy = q.vy || 0; if (q.wheel) { ox += q.wheel.w * q.r * ny; oy -= q.wheel.w * q.r * nx; } }
     const rvx = (p.vx || 0) - ox, rvy = (p.vy || 0) - oy, vn = rvx * nx + rvy * ny;
     const Fn = Math.max(0, CONTACT_K * pen - 1.2 * Math.sqrt(CONTACT_K * mi / scale) * vn);
-    const tx = -ny, ty = nx, vt = rvx * tx + rvy * ty;
-    const slip = p.roll || (p.foot && (walking(p) || figs[p.fig]?.ko)); // knocked-out feet splay
-    const Ft = slip || !dt ? 0 : -Math.sign(vt) * Math.min(MU * Fn, Math.abs(vt) * mi / (dt * scale) * 0.5);
+    const tx = -ny, ty = nx;
+    let vt = rvx * tx + rvy * ty, meff = mi;
+    if (p.wheel) { vt -= p.wheel.w * p.r; meff = 1 / (1 / mi + p.r ** 2 / inertiaOf(p)); }
+    const slip = (p.roll && !p.wheel) || (p.foot && (walking(p) || figs[p.fig]?.ko)); // knocked-out feet splay
+    const Ft = slip || !dt ? 0 : -Math.sign(vt) * Math.min(MU * Fn, Math.abs(vt) * meff / (dt * scale) * 0.5);
     const Fx = Fn * nx + Ft * tx, Fy = Fn * ny + Ft * ty;
     fx[i] += Fx; fy[i] += Fy;
+    if (p.wheel) tq[i] -= p.r * Ft;
     if (other?.seg) { const [a, b, t] = other.seg; fx[a] -= (1 - t) * Fx; fy[a] -= (1 - t) * Fy; fx[b] -= t * Fx; fy[b] -= t * Fy; }
-    else if (other?.node != null) { fx[other.node] -= Fx; fy[other.node] -= Fy; }
+    else if (other?.node != null) { fx[other.node] -= Fx; fy[other.node] -= Fy; if (nodes[other.node].wheel) tq[other.node] -= nodes[other.node].r * Ft; }
     p.contact = true;
+    if (dynamic && p.fig && figs[p.fig] && -vn > (p.head ? KO_HEAD : KO_BODY)) figs[p.fig].ko = true;
     return vn;
   }
   for (const i of cols) {
     const p = nodes[i];
     if (m.ground != null) { const pen = p.y + p.r - m.ground; if (pen > 0) contact(i, 0, -1, pen); }
     for (const link of m.links) {
-      if (link.type !== 'rod' || link.bone || link.ghost || link.path.length !== 2) continue; // ghost: beside the path, not in it
+      if (!LINK_TYPES[link.type].rigid || link.bone || link.ghost || link.path.length !== 2) continue; // ghost: beside the path, not in it
       const [a, b] = link.path;
       if (a === i || b === i) continue;
       const A = nodes[a], B = nodes[b];
       if (p.fig && (A.fig === p.fig || B.fig === p.fig)) continue;
+      if (A.on?.hub === i || B.on?.hub === i) continue; // a wheel's own crank rods
       const dx = B.x - A.x, dy = B.y - A.y, L2 = dx * dx + dy * dy || 1e-9;
       const t = Math.max(0, Math.min(1, ((p.x - A.x) * dx + (p.y - A.y) * dy) / L2));
       const cx = A.x + t * dx, cy = A.y + t * dy, ex = p.x - cx, ey = p.y - cy, d = Math.hypot(ex, ey);
@@ -143,11 +253,11 @@ export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic 
   for (let a = 0; a < cols.length; a++) for (let b = a + 1; b < cols.length; b++) {
     const i = cols[a], j = cols[b], p = nodes[i], q = nodes[j];
     if (p.fig && p.fig === q.fig) continue;
+    if (p.on?.hub === j || q.on?.hub === i) continue;
     const dx = p.x - q.x, dy = p.y - q.y, d = Math.hypot(dx, dy);
     if (d >= p.r + q.r || d < 1e-6) continue;
     const vn = -contact(i, dx / d, dy / d, p.r + q.r - d, { node: j });
-    // A hard hit on the head is lights out.
-    if (dynamic && vn > 250) for (const h of [p, q]) if (h.head && figs[h.fig]) figs[h.fig].ko = true;
+    if (dynamic && q.fig && figs[q.fig] && vn > (q.head ? KO_HEAD : KO_BODY)) figs[q.fig].ko = true; // the other side of the hit
   }
 
   // Walking: drive the whole body toward its speed while a foot is down.
@@ -160,10 +270,20 @@ export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic 
     }
   }
 
+  // Rim joints hand their force to the wheel: a push on the hub and a turn.
+  for (let i = 0; i < N; i++) {
+    const p = nodes[i]; if (!p.on) continue;
+    const h = p.on.hub, rx = p.x - nodes[h].x, ry = p.y - nodes[h].y;
+    fx[h] += fx[i]; fy[h] += fy[i]; tq[h] += rx * fy[i] - ry * fx[i];
+    fx[i] = fy[i] = 0;
+  }
+
   let vmax = 0;
   for (let i = 0; i < N; i++) {
     const p = nodes[i];
     p.rx = 0; p.ry = 0;
+    if (p.wheel) spin(p, i);
+    if (p.on) continue;
     if (p.pin) { p.rx = -fx[i]; p.ry = -fy[i]; p.vx = p.vy = 0; continue; }
     if (frozen(p)) { p.vx = p.vy = 0; continue; }
     if (p.roller) { p.ry = -fy[i]; fy[i] = 0; p.vy = 0; }
@@ -172,16 +292,27 @@ export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic 
     p.vx = ((p.vx || 0) + fx[i] / mi * dt * scale) * damping;
     p.vy = ((p.vy || 0) + fy[i] / mi * dt * scale) * damping;
     p.x += p.vx * dt; p.y += p.vy * dt;
-    if (p.roll) p.ang = (p.ang || 0) + p.vx * dt / p.r;
+    if (p.roll && !p.wheel) p.ang = (p.ang || 0) + p.vx * dt / p.r;
     vmax = Math.max(vmax, Math.hypot(p.vx, p.vy));
+  }
+  function spin(p, i) {
+    const w = p.wheel, I = inertiaOf(p);
+    if (frozen(p)) { w.w = 0; return; }
+    let T = tq[i];
+    if (!dynamic && w.motor) { w.w = 0; w.torque = T; return; } // in edit, a motor holds: T is what it must resist
+    if (dynamic && w.motor) { const target = w.motor * (w.rpm ?? 60) * Math.PI / 30, tmax = w.tmax ?? 300; T += Math.max(-tmax, Math.min(tmax, (target - w.w) * tmax)); }
+    if (w.fric && dt) T -= Math.sign(w.w) * Math.min(w.fric, Math.abs(w.w) * I / (dt * scale));
+    w.w = (w.w + T / I * dt * scale) * damping;
+    w.ang += w.w * dt;
+    w.torque = T;
   }
   m.time = (m.time || 0) + dt;
   return vmax;
 }
 
-// Step size for stability: the lightest node on the stiffest spring.
+// Step size for stability: the lightest thing on the stiffest spring.
 export function stableDt(m, scale = 1) {
-  let kmax = CONTACT_K;
-  for (const l of m.links) kmax = Math.max(kmax, keff(l) * 2);
+  let kmax = Math.max(CONTACT_K, GEAR_K * 2);
+  for (const l of m.links) kmax = Math.max(kmax, l.type === 'rope' && l.spans ? Math.max(...l.spans.map((s) => kFor(l, s.rest) * 2)) : keff(l) * 2);
   return 0.4 * Math.sqrt(NODE_MASS / (kmax * scale));
 }

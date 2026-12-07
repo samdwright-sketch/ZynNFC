@@ -16,7 +16,15 @@ export const LINK_TYPES = {
   rope:    { label: 'Rope',    k: 3000, tensionOnly: true,  color: '#ffd166', width: 1.5 },
   elastic: { label: 'Elastic', k: 40,   tensionOnly: true,  color: '#ff9fd2', width: 2, dash: [5, 4] },
   spring:  { label: 'Spring',  k: 120,  tensionOnly: false, color: '#9cf0a8', width: 1.5, zigzag: true },
+  // Building stock. rigid: collides like a rod. thick: drawn width in cm.
+  // kgcm: weight per cm of length. breakAt: snaps above this many N in Play.
+  spar:    { label: 'Spar',    k: 2500, rigid: true, color: '#e8d3a8', thick: 0.5, kgcm: 0.004, breakAt: 250 },
+  board:   { label: 'Board',   k: 4000, rigid: true, color: '#d9b27a', thick: 1.2, kgcm: 0.02, breakAt: 600, grain: true },
+  beam:    { label: 'I-beam',  k: 9000, rigid: true, color: '#9fb4c8', thick: 2, kgcm: 0.06, breakAt: 3000, ibeam: true },
+  pipe:    { label: 'Pipe',    k: 6000, rigid: true, color: '#b8c4cf', thick: 1.5, kgcm: 0.02, breakAt: 1500, hollow: true },
+  cable:   { label: 'Cable',   k: 8000, tensionOnly: true, color: '#c9d1d9', width: 1.5, breakAt: 2000 },
 };
+LINK_TYPES.rod.rigid = true;
 
 // Tool rail, in groups. Tips are the only words the tools show.
 export const TOOLS = [
@@ -28,6 +36,11 @@ export const TOOLS = [
   [
     { id: 'node', key: 'n', tip: 'Joint · N' },
     { id: 'rod', key: 'r', tip: 'Rod · R\nRigid, pushes and pulls.' },
+    { id: 'spar', key: 'c', tip: 'Spar · C\nThin wooden stick. Light, snaps at 250 N.' },
+    { id: 'board', key: 'd', tip: 'Board · D\nWooden plank. Walkable, snaps at 600 N.' },
+    { id: 'beam', key: 'i', tip: 'I-beam\nSteel. Heavy, stiff, 3000 N.' },
+    { id: 'pipe', tip: 'Pipe\nSteel tube. 1500 N.' },
+    { id: 'cable', tip: 'Cable\nSteel wire rope. Pulls only, 2000 N.' },
     { id: 'rope', key: 'o', tip: 'Rope · O\nTap nodes in order; middle nodes are pulleys.\nTap the last node again (or Enter) to finish.' },
     { id: 'elastic', key: 'e', tip: 'Elastic · E\nStretchy, pulls only.' },
     { id: 'spring', key: 's', tip: 'Spring · S\nPushes and pulls.' },
@@ -43,6 +56,12 @@ export const TOOLS = [
     { id: 'magnet', key: 'm', tip: 'Magnet · M\nTap: N, S, off.' },
   ],
   [
+    { id: 'wheel', key: 'q', tip: 'Wheel · Q\nDrag out the radius. Tap a joint to make it a hub.\nPinned: an axle. Free: it rolls. Draw onto the disc for a crank point.' },
+    { id: 'gear', key: 'j', tip: 'Gear · J\nDrag out the radius. Touching gears mesh by themselves.' },
+    { id: 'belt', key: 't', tip: 'Belt · T\nTap two wheels. Same direction, ratio by radius.' },
+    { id: 'motor', key: 'y', tip: 'Motor · Y\nTap a wheel: clockwise, anticlockwise, off.' },
+  ],
+  [
     { id: 'person', key: 'u', tip: 'SAM · U\nSubject for Anomaly Modeling: the human element\nof stupidity and squishiness. Right-click to walk or run.' },
     { id: 'anvil', key: 'a', tip: 'Anvil · A\n30 kg. Waits for Play.' },
     { id: 'boulder', key: 'b', tip: 'Boulder · B\n60 kg, rolls. Waits for Play.' },
@@ -51,7 +70,7 @@ export const TOOLS = [
 
 // ---------- Builders ----------
 function model(ground = null) {
-  const m = { nodes: [], links: [], ground, figs: {} };
+  const m = { nodes: [], links: [], ground, figs: {}, meshes: [], belts: [] };
   m.n = (x, y, o = {}) => (m.nodes.push({ x, y, ...o }), m.nodes.length - 1);
   m.l = (type, path, o = {}) => (m.links.push({ type, path, ...o }), m.links[m.links.length - 1]);
   return m;
@@ -75,13 +94,20 @@ export function stickman(m, x, y, walk = 0) {
   const hr = m.n(x + 4, y0 - 10, o('handR', 0.8, 0.3));
   const bone = { bone: true };
   for (const [a, b] of [[hip, fl], [hip, fr], [hip, neck], [neck, head], [neck, hl], [neck, hr]]) m.l('rod', [a, b], bone);
-  const post = { hidden: true, breakAt: 90 };
+  const post = { hidden: true, breakAt: 400 }; // a hard landing knocks SAM out, not these
   for (const [a, b] of [[head, fl], [head, fr], [neck, fl], [neck, fr], [fl, fr]]) m.l('spring', [a, b], post);
   for (const [a, b] of [[hl, hip], [hr, hip]]) m.l('elastic', [a, b], { hidden: true, k: 20 });
   return fig;
 }
 export const anvil = (m, x, y) => m.n(x, y, { r: 3, mass: 30, shape: 'anvil', prop: true });
-export const boulder = (m, x, y) => m.n(x, y, { r: 6, mass: 60, shape: 'boulder', prop: true, roll: true });
+export const boulder = (m, x, y) => m.n(x, y, { r: 6, mass: 60, shape: 'boulder', prop: true, wheel: { R: 6, ang: 0, w: 0 } });
+// A wheel on a hub node. solid: it collides and rolls; gears and pulleys don't.
+export function wheel(m, x, y, R, o = {}) {
+  const { gear = false, solid = !gear && !o.pin, mass = 1, motor = 0, rpm, tmax, fric, ...rest } = o;
+  return m.n(x, y, { mass, r: solid ? R : 0, ...rest, wheel: { R, ang: 0, w: 0, gear, motor, ...(rpm ? { rpm } : {}), ...(tmax ? { tmax } : {}), ...(fric ? { fric } : {}) } });
+}
+// A joint riding a wheel's rim at angle phi (radians, clockwise from +x).
+export const rim = (m, hub, rr, phi) => { const h = m.nodes[hub]; return m.n(h.x + rr * Math.cos(phi), h.y + rr * Math.sin(phi), { on: { hub, rr, phi } }); };
 
 // Bridge with approach decks, pins at both banks. breakAt makes it a test.
 function bridgeOver(m, span, panels, breakAt) {
@@ -146,6 +172,37 @@ export const PRESETS = [
       n(-30, -17), n(-10, -17), n(10, -17), n(30, -17)],
     links: [l('rod', 0, 1), l('rod', 1, 2), l('rod', 2, 3), l('rod', 3, 4), l('rod', 5, 6), l('rod', 6, 7), l('rod', 7, 8),
       l('rod', 0, 5), l('rod', 5, 1), l('rod', 1, 6), l('rod', 6, 2), l('rod', 2, 7), l('rod', 7, 3), l('rod', 3, 8), l('rod', 8, 4)] },
+  { group: 'Rotating', id: 'realtackle', name: 'Tackle with real pulleys', make() {
+    const m = model();
+    const a = m.n(-12, -35, { pin: true }), top = wheel(m, 0, -35, 3, { pin: true, mass: 0.5 }), low = wheel(m, -6, 0, 3, { mass: 0.5 });
+    const load = m.n(-6, 12, { mass: 10 }), hand = m.n(15, 5, { force: [0, 54] }); // a bit over half: the ropes lean
+    m.l('rope', [a, low, top, hand]); m.l('rod', [low, load]); return m; } },
+  { group: 'Rotating', id: 'winch', name: 'Motor winch', make() {
+    const m = model();
+    const drum = wheel(m, -30, 0, 3, { pin: true, motor: 1, rpm: 30, tmax: 400 }), top = wheel(m, 20, -30, 3, { pin: true, mass: 0.3 });
+    const load = m.n(20, 15, { mass: 5 });
+    m.l('rope', [drum, top, load]); return m; } },
+  { group: 'Rotating', id: 'crank', name: 'Crank and slider', make() {
+    const m = model();
+    const hub = wheel(m, -20, 0, 8, { pin: true, mass: 2, motor: 1, rpm: 40, tmax: 500 });
+    const c = rim(m, hub, 7, 0), slider = m.n(20, 0, { roller: true, mass: 0.5 }), wall = m.n(40, 0, { pin: true });
+    m.l('rod', [c, slider]); m.l('spring', [slider, wall], { k: 10 }); return m; } },
+  { group: 'Rotating', id: 'geartrain', name: 'Gear train lift', make() {
+    const m = model();
+    const small = wheel(m, 0, 0, 3, { pin: true, gear: true, mass: 0.2, motor: 1, rpm: 60, tmax: 300 });
+    const big = wheel(m, 12, 0, 9, { pin: true, gear: true, mass: 1 });
+    m.meshes.push({ a: small, b: big });
+    const load = m.n(21, 30, { mass: 6 }); m.l('rope', [big, load], { endSgn: [-1, 1] }); return m; } },
+  { group: 'Rotating', id: 'beltdrive', name: 'Belt drive', make() {
+    const m = model();
+    const a = wheel(m, -20, 0, 3, { pin: true, motor: 1, rpm: 90, tmax: 200, mass: 0.3 }), b = wheel(m, 20, 0, 8, { pin: true, mass: 3 });
+    m.belts.push({ a, b });
+    const c = rim(m, b, 7, -Math.PI / 2), arm = m.n(20, -25, { mass: 0.5 }); m.l('rod', [c, arm]); m.l('rod', [b, arm]); return m; } },
+  { group: 'Rotating', id: 'cart', name: 'Cart down a ramp', make() {
+    const m = model(0);
+    const r0 = m.n(-90, -40, { pin: true }), r1 = m.n(-20, 0, { pin: true }); m.l('rod', [r0, r1]);
+    const w1 = wheel(m, -86, -47, 3), w2 = wheel(m, -74, -40, 3), top = m.n(-78, -50, { mass: 4 });
+    m.l('rod', [w1, w2]); m.l('rod', [w1, top]); m.l('rod', [w2, top]); return m; } },
   { group: 'Stunts', id: 'anvil', name: 'Anvil drop', make() {
     const m = model(0); stickman(m, 0, 0); anvil(m, 0, -70); return m; } },
   { group: 'Stunts', id: 'boulder', name: 'Boulder run', make() {

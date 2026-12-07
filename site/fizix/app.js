@@ -4,7 +4,7 @@
 // solver shows the static answer live. Play: real time; Stop restores.
 
 import { LINK_TYPES, TOOLS, PRESETS, stickman, anvil, boulder } from './parts.js';
-import { step, stableDt, linkForce, linkLength } from './sim.js';
+import { step, stableDt, linkForce, linkLength, prepRope, ropeTensions } from './sim.js';
 import { icon } from './icons.js';
 
 const $ = (id) => document.getElementById(id);
@@ -19,34 +19,38 @@ let view = { x: 0, y: 0, s: 8 };
 let sel = new Set(), selLink = -1, drag = null, ropePath = null, hover = null, hoverTg = null, clip = null, mods = {};
 const groupPick = TOOLS.map((g) => g[0].id); // the tool each rail flyout shows
 
-function blank() { return { nodes: [], links: [], ground: null, figs: {} }; }
+function blank() { return { nodes: [], links: [], ground: null, figs: {}, meshes: [], belts: [] }; }
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
 // ---------- Model ----------
 function snapshot() { drawn = model.nodes.map((p) => [p.x, p.y]); }
-const restOf = (l) => linkLength(model, l, drawn);
+function restOf(l) { const L = linkLength(model, l, drawn); if (l.type === 'rope') { l.rest = L; prepRope(model, l, drawn); } else { delete l.spans; delete l.wraps; } return L; }
+const reprep = () => model.links.forEach((l) => { if (l.type === 'rope') prepRope(model, l, drawn); });
 function addNode(x, y, o = {}) { model.nodes.push({ x, y, vx: 0, vy: 0, ...o }); drawn.push([x, y]); return model.nodes.length - 1; }
 function addLink(type, path, o = {}) { const l = { type, path, ...o }; l.rest = restOf(l); model.links.push(l); return l; }
 function load(data) {
   model = { nodes: data.nodes.map((p) => ({ vx: 0, vy: 0, ...p })), links: data.links.map((l) => ({ ...l, path: [...l.path] })),
-    ground: data.ground ?? null, figs: clone(data.figs || {}) };
+    ground: data.ground ?? null, figs: clone(data.figs || {}), meshes: clone(data.meshes || []), belts: clone(data.belts || []) };
+  for (const p of model.nodes) if (p.wheel) { p.wheel = { ...p.wheel, ang: 0, w: 0 }; }
   for (const p of model.nodes) if (p.slider) { p.rail = true; delete p.slider; }
   snapshot();
-  for (const l of model.links) if (l.rest == null) l.rest = restOf(l);
+  for (const l of model.links) { if (l.rest == null) l.rest = restOf(l); else if (l.type === 'rope') prepRope(model, l, drawn); }
   sel.clear(); selLink = -1; ropePath = null; renderInspector(); syncChrome();
 }
 function serialize() {
   return {
-    nodes: model.nodes.map(({ vx, vy, rx, ry, contact, held, ang, ...p }, i) => ({ ...p, x: +drawn[i][0].toFixed(2), y: +drawn[i][1].toFixed(2) })),
-    links: model.links.map((l) => ({ ...l, rest: +l.rest.toFixed(2) })), ground: model.ground, figs: model.figs,
+    nodes: model.nodes.map(({ vx, vy, rx, ry, contact, held, ang, ...p }, i) => ({ ...p, ...(p.wheel ? { wheel: { ...p.wheel, ang: 0, w: 0, torque: undefined } } : {}), x: +drawn[i][0].toFixed(2), y: +drawn[i][1].toFixed(2) })),
+    links: model.links.map(({ spans, wraps, ...l }) => ({ ...l, rest: +l.rest.toFixed(2) })), ground: model.ground, figs: model.figs,
+    meshes: model.meshes, belts: model.belts,
   };
 }
-function unload() { model.nodes.forEach((p, i) => { p.x = drawn[i][0]; p.y = drawn[i][1]; p.vx = p.vy = 0; }); }
+function unload() { model.nodes.forEach((p, i) => { p.x = drawn[i][0]; p.y = drawn[i][1]; p.vx = p.vy = 0; if (p.wheel) { p.wheel.ang = 0; p.wheel.w = 0; } }); }
 
 // Everything that moves together: a group, or a whole person.
 function family(i) {
   const p = model.nodes[i], out = new Set([i]);
   if (p.group || p.fig) model.nodes.forEach((q, j) => { if ((p.group && q.group === p.group) || (p.fig && q.fig === p.fig)) out.add(j); });
+  for (const j of [...out]) model.nodes.forEach((q, k) => { if (q.on?.hub === j) out.add(k); }); // a wheel takes its crank points
   return out;
 }
 function removeNodes(set) {
@@ -55,20 +59,25 @@ function removeNodes(set) {
   model.nodes.forEach((_, i) => { map[i] = all.has(i) ? -1 : k++; });
   model.nodes = model.nodes.filter((_, i) => !all.has(i)); drawn = drawn.filter((_, i) => !all.has(i));
   model.links = model.links.map((l) => ({ ...l, path: l.path.filter((j) => map[j] >= 0).map((j) => map[j]) })).filter((l) => l.path.length > 1);
+  for (const p of model.nodes) if (p.on) p.on.hub = map[p.on.hub];
+  for (const k of ['meshes', 'belts']) model[k] = (model[k] || []).filter((g) => map[g.a] >= 0 && map[g.b] >= 0).map((g) => ({ a: map[g.a], b: map[g.b] }));
+  reprep();
   for (const f of Object.keys(model.figs)) if (!model.nodes.some((p) => p.fig === f)) delete model.figs[f];
   sel.clear(); selLink = -1; renderInspector();
 }
 function splitLink(k, s, x, y) {
   const l = model.links[k], j = addNode(x, y);
-  if (l.type === 'rope' || l.path.length > 2) l.path.splice(s, 0, j); // a new pulley; rope length unchanged
+  if (l.type === 'rope' || l.path.length > 2) { l.path.splice(s, 0, j); if (l.type === 'rope') prepRope(model, l, drawn); } // a new pulley; rope length unchanged
   else { const b = l.path[1]; l.path = [l.path[0], j]; l.rest = restOf(l); addLink(l.type, [j, b], { ...(l.k ? { k: l.k } : {}), ...(l.breakAt ? { breakAt: l.breakAt } : {}) }); }
   return j;
 }
 function copySel() {
   if (!sel.size) return;
   const idx = [...sel], map = new Map(idx.map((i, k) => [i, k]));
-  clip = { nodes: idx.map((i) => ({ ...clone(model.nodes[i]), x: drawn[i][0], y: drawn[i][1] })),
-    links: model.links.filter((l) => l.path.every((j) => map.has(j))).map((l) => ({ ...clone(l), path: l.path.map((j) => map.get(j)) })) };
+  clip = { nodes: idx.map((i) => { const q = { ...clone(model.nodes[i]), x: drawn[i][0], y: drawn[i][1] }; if (q.on) { if (map.has(q.on.hub)) q.on.hub = map.get(q.on.hub); else delete q.on; } return q; }),
+    links: model.links.filter((l) => l.path.every((j) => map.has(j))).map((l) => ({ ...clone(l), path: l.path.map((j) => map.get(j)) })),
+    meshes: (model.meshes || []).filter((g) => map.has(g.a) && map.has(g.b)).map((g) => ({ a: map.get(g.a), b: map.get(g.b) })),
+    belts: (model.belts || []).filter((g) => map.has(g.a) && map.has(g.b)).map((g) => ({ a: map.get(g.a), b: map.get(g.b) })) };
 }
 function pasteClip(dx = 5, dy = 5) {
   if (!clip) return;
@@ -80,7 +89,30 @@ function pasteClip(dx = 5, dy = 5) {
       model.figs[figMap[q.fig]] = { walk: 0, ko: false }; } q.fig = figMap[q.fig]; }
     sel.add(addNode(p.x + dx, p.y + dy, q)); model.nodes[model.nodes.length - 1].x = p.x + dx; model.nodes[model.nodes.length - 1].y = p.y + dy;
   }
-  for (const l of clip.links) model.links.push({ ...clone(l), path: l.path.map((j) => j + base) });
+  for (let k = base; k < model.nodes.length; k++) if (model.nodes[k].on) model.nodes[k].on.hub += base;
+  for (const l of clip.links) { const c = { ...clone(l), path: l.path.map((j) => j + base) }; model.links.push(c); if (c.type === 'rope') prepRope(model, c, drawn); }
+  for (const k of ['meshes', 'belts']) for (const g of clip[k] || []) model[k].push({ a: g.a + base, b: g.b + base });
+}
+
+// ---------- Undo ----------
+const past = [], future = [];
+function state() { return JSON.stringify({ m: serialize(), v: null }); }
+function record() { past.push(state()); if (past.length > 80) past.shift(); future.length = 0; }
+function restore(s) { const keep = { ...view }; load(JSON.parse(s).m); view = keep; }
+function undo() { if (playing || !past.length) return; future.push(state()); restore(past.pop()); }
+function redo() { if (playing || !future.length) return; past.push(state()); restore(future.pop()); }
+
+// A small in-page prompt (the artifact viewer blocks the browser's own).
+function ask(text, value = '') {
+  return new Promise((done) => {
+    const el = $('menu');
+    el.innerHTML = `<div class="hd">${text}</div><div style="display:flex;gap:4px;padding:4px"><input id="askIn" style="width:120px;font:inherit;background:var(--bg);color:var(--ink);border:1px solid var(--line);padding:4px" value="${value}"><button class="ib" id="askOk">${icon('save', 16)}</button></div>`;
+    const r = cv.getBoundingClientRect(); showPop(el, r.left + r.width / 2 - 80, r.top + 60);
+    const inp = $('askIn'); inp.focus(); inp.select();
+    const finish = (v) => { el.style.display = 'none'; el.onclick = null; done(v); };
+    $('askOk').onclick = () => finish(inp.value);
+    inp.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') finish(inp.value); if (e.key === 'Escape') finish(null); };
+  });
 }
 
 // ---------- View ----------
@@ -117,8 +149,10 @@ function linkAt(sx, sy) {
 // a grid point (or freeform with Alt), with 15° angle snap from `from` on Shift.
 function target(sx, sy, from = -1) {
   const i = nodeAt(sx, sy, from); if (i >= 0) return { kind: 'node', i };
-  const lk = linkAt(sx, sy); if (lk) return { kind: 'link', ...lk };
   let [x, y] = toW(sx, sy);
+  const hub = model.nodes.findIndex((p) => p.wheel && Math.hypot(x - p.x, y - p.y) < p.wheel.R - 0.3 && Math.hypot(x - p.x, y - p.y) > 0.8);
+  if (hub >= 0) { const h = model.nodes[hub], d = Math.hypot(x - h.x, y - h.y), rr = snapOn && !mods.alt ? Math.max(1, Math.round(d * 2) / 2) : d, a = Math.atan2(y - h.y, x - h.x); return { kind: 'rim', hub, rr, phi: a - h.wheel.ang, x: h.x + rr * Math.cos(a), y: h.y + rr * Math.sin(a) }; }
+  const lk = linkAt(sx, sy); if (lk) return { kind: 'link', ...lk };
   if (mods.shift && from >= 0) {
     const o = model.nodes[from], a = Math.round(Math.atan2(y - o.y, x - o.x) / (Math.PI / 12)) * Math.PI / 12, r = Math.hypot(x - o.x, y - o.y);
     x = o.x + r * Math.cos(a); y = o.y + r * Math.sin(a);
@@ -126,7 +160,10 @@ function target(sx, sy, from = -1) {
   } else if (snapOn && !mods.alt) { x = Math.round(x); y = Math.round(y); }
   return { kind: 'point', x, y };
 }
-function resolve(tg) { return tg.kind === 'node' ? tg.i : tg.kind === 'link' ? splitLink(tg.k, tg.s, tg.x, tg.y) : addNode(tg.x, tg.y); }
+function resolve(tg) {
+  if (tg.kind === 'rim') { const h = drawn[tg.hub], j = addNode(h[0] + tg.rr * Math.cos(tg.phi), h[1] + tg.rr * Math.sin(tg.phi), { on: { hub: tg.hub, rr: tg.rr, phi: tg.phi } }); return j; }
+  return tg.kind === 'node' ? tg.i : tg.kind === 'link' ? splitLink(tg.k, tg.s, tg.x, tg.y) : addNode(tg.x, tg.y);
+}
 
 // ---------- Pointer ----------
 const pos = (e) => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
@@ -153,6 +190,14 @@ cv.addEventListener('pointerdown', (e) => {
     renderInspector(); return;
   }
   if (!editing()) return;
+  record();
+  if (T === 'wheel' || T === 'gear') { const j = i >= 0 ? i : resolve(target(sx, sy)); drag = { kind: 'wheel', i: j, gear: T === 'gear', cur: [sx, sy] }; return; }
+  if (T === 'belt') {
+    const w = wheelAt(sx, sy); if (w < 0) { beltFrom = -1; return; }
+    if (beltFrom >= 0 && beltFrom !== w) { model.belts.push({ a: beltFrom, b: w }); beltFrom = -1; } else beltFrom = w;
+    return;
+  }
+  if (T === 'motor') { const w = wheelAt(sx, sy); if (w >= 0) { const q = model.nodes[w].wheel; q.motor = q.motor === 1 ? -1 : q.motor === -1 ? 0 : 1; } return; }
   if (T === 'erase') { if (i >= 0) removeNodes(new Set([i])); else { const lk = linkAt(sx, sy); if (lk) model.links.splice(lk.k, 1); } return; }
   if (T === 'node') { if (i < 0) resolve(target(sx, sy)); return; }
   if (T === 'pin' || T === 'roller' || T === 'rail') { const p = model.nodes[resolve(target(sx, sy))], was = p[T]; p.pin = p.roller = p.rail = false; p[T] = !was; return; }
@@ -172,8 +217,28 @@ cv.addEventListener('pointerdown', (e) => {
   }
   if (LINK_TYPES[T]) { drag = { kind: 'link', type: T, a: resolve(target(sx, sy)), cur: [sx, sy] }; }
 });
+function wheelAt(sx, sy) {
+  const [x, y] = toW(sx, sy); let best = -1, bd = Infinity;
+  model.nodes.forEach((p, i) => { if (!p.wheel) return; const d = Math.hypot(x - p.x, y - p.y); if (d < p.wheel.R + 1 && d < bd) { bd = d; best = i; } });
+  return best;
+}
+let beltFrom = -1;
+// Make a node a wheel; a gear that lands on another gear's rim meshes with it.
+function makeWheel(i, R, gear) {
+  const p = model.nodes[i];
+  p.wheel = { R, ang: 0, w: 0, gear, motor: p.wheel?.motor || 0 };
+  if (p.mass == null) p.mass = gear ? 0.3 : 1;
+  p.r = gear ? 0 : R;
+  if (!gear) return;
+  model.meshes = model.meshes.filter((g) => g.a !== i && g.b !== i);
+  model.nodes.forEach((q, j) => {
+    if (j === i || !q.wheel?.gear) return;
+    const d = Math.hypot(drawn[i][0] - drawn[j][0], drawn[i][1] - drawn[j][1]);
+    if (Math.abs(d - R - q.wheel.R) < 2.5) { p.wheel.R = Math.max(0.5, +(d - q.wheel.R).toFixed(2)); model.meshes.push({ a: j, b: i }); }
+  });
+}
 function startMove(sx, sy) {
-  if (editing()) unload();
+  if (editing()) { record(); unload(); }
   drag = { kind: 'move', sx, sy, orig: new Map([...sel].map((i) => [i, [...drawn[i]]])), anchor: [...sel][0] };
   if (playing) sel.forEach((i) => { model.nodes[i].held = true; });
 }
@@ -183,7 +248,7 @@ cv.addEventListener('pointermove', (e) => {
   const [sx, sy] = pos(e); hover = [sx, sy]; mods = { shift: e.shiftKey, alt: e.altKey };
   if (press && Math.hypot(sx - press.sx, sy - press.sy) > 6) { press.moved = true; clearTimeout(press.timer); }
   const [wx, wy] = toW(sx, sy); $('coords').textContent = `${wx.toFixed(1)}, ${wy.toFixed(1)}`;
-  const drawing = LINK_TYPES[tool] || ['node', 'pin', 'roller', 'rail', 'weight', 'magnet', 'force'].includes(tool);
+  const drawing = LINK_TYPES[tool] || ['node', 'pin', 'roller', 'rail', 'weight', 'magnet', 'force', 'wheel', 'gear'].includes(tool);
   hoverTg = drawing && editing() ? target(sx, sy, drag?.a ?? (ropePath ? ropePath[ropePath.length - 1] : -1)) : null;
   if (!drag) return;
   drag.cur = [sx, sy];
@@ -194,6 +259,7 @@ cv.addEventListener('pointermove', (e) => {
     drag.delta = [dx, dy];
     if (editing()) {
       for (const [i, o] of drag.orig) { drawn[i] = [o[0] + dx, o[1] + dy]; }
+      for (const i of drag.orig.keys()) { const p = model.nodes[i]; if (p.on && !drag.orig.has(p.on.hub)) { const h = drawn[p.on.hub], d = drawn[i]; p.on.rr = Math.max(0.5, Math.hypot(d[0] - h[0], d[1] - h[1])); p.on.phi = Math.atan2(d[1] - h[1], d[0] - h[0]); } }
       for (const l of model.links) if (l.path.some((j) => drag.orig.has(j))) l.rest = restOf(l);
     }
   }
@@ -201,7 +267,10 @@ cv.addEventListener('pointermove', (e) => {
 cv.addEventListener('pointerup', (e) => {
   const [sx, sy] = pos(e);
   if (press) clearTimeout(press.timer); press = null;
-  if (drag?.kind === 'link') {
+  if (drag?.kind === 'wheel') {
+    const p = model.nodes[drag.i], [x, y] = toW(sx, sy), d = Math.hypot(x - p.x, y - p.y);
+    makeWheel(drag.i, d < 1 ? (drag.gear ? 3 : 4) : snapOn && !e.altKey ? Math.max(1, Math.round(d * 2) / 2) : +d.toFixed(2), drag.gear); reprep();
+  } else if (drag?.kind === 'link') {
     const tg = target(sx, sy, drag.a);
     if (!(tg.kind === 'node' && tg.i === drag.a)) { const b = resolve(tg); if (b !== drag.a) addLink(drag.type, [drag.a, b]); }
   } else if (drag?.kind === 'force') {
@@ -228,16 +297,18 @@ addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT') return;
   const k = e.key.toLowerCase(), ctrl = e.ctrlKey || e.metaKey;
   if (ctrl && k === 's') { e.preventDefault(); save(); return; }
+  if (ctrl && (k === 'y' || (k === 'z' && e.shiftKey))) { e.preventDefault(); redo(); return; }
+  if (ctrl && k === 'z') { e.preventDefault(); undo(); return; }
   if (ctrl && k === 'c') { copySel(); return; }
-  if (ctrl && k === 'v' && editing()) { pasteClip(); return; }
-  if (ctrl && k === 'd' && editing()) { e.preventDefault(); copySel(); pasteClip(); return; }
-  if (ctrl && k === 'g') { e.preventDefault(); groupSel(!e.shiftKey); return; }
+  if (ctrl && k === 'v' && editing()) { record(); pasteClip(); return; }
+  if (ctrl && k === 'd' && editing()) { e.preventDefault(); record(); copySel(); pasteClip(); return; }
+  if (ctrl && k === 'g') { e.preventDefault(); record(); groupSel(!e.shiftKey); return; }
   if (ctrl && k === 'a') { e.preventDefault(); model.nodes.forEach((_, i) => sel.add(i)); return; }
   if (ctrl) return;
   if (k === ' ') { e.preventDefault(); togglePlay(); return; }
   if (k === 'escape') { ropePath = null; sel.clear(); selLink = -1; hideMenus(); renderInspector(); return; }
   if (k === 'enter') { finishRope(); return; }
-  if ((k === 'delete' || k === 'backspace') && editing()) { if (sel.size) removeNodes(sel); else if (selLink >= 0) { model.links.splice(selLink, 1); selLink = -1; } return; }
+  if ((k === 'delete' || k === 'backspace') && editing()) { record(); if (sel.size) removeNodes(sel); else if (selLink >= 0) { model.links.splice(selLink, 1); selLink = -1; } return; }
   if (k === 'g') { snapOn = !snapOn; syncChrome(); return; }
   if (k === 'z') { fit(); return; }
   const t = TOOLS.flat().find((x) => x.key === k); if (t) setTool(t.id);
@@ -266,6 +337,16 @@ function nodeItems(i) {
       { ic: 'stop', t: 'Stand', fn: () => { f.walk = 0; } });
     return items;
   }
+  if (p.wheel) {
+    const w = p.wheel;
+    items.push({ hd: w.gear ? 'Gear' : 'Wheel' },
+      { ic: 'motor', t: 'Motor clockwise', fn: () => { w.motor = 1; }, on: w.motor === 1 }, { ic: 'motor', t: 'Motor anticlockwise', fn: () => { w.motor = -1; }, on: w.motor === -1 },
+      ...(w.motor ? [{ ic: 'motor', t: 'Motor off', fn: () => { w.motor = 0; } }, { ic: 'motor', t: 'Faster', fn: () => { w.rpm = (w.rpm ?? 60) * 1.5; } }, { ic: 'motor', t: 'Slower', fn: () => { w.rpm = (w.rpm ?? 60) / 1.5; } }] : []),
+      { ic: 'wheel', t: w.fric ? 'Free bearing' : 'Stiff bearing', fn: () => { if (w.fric) delete w.fric; else w.fric = 20; } },
+      { ic: 'boulder', t: p.r ? 'Pass-through disc' : 'Solid disc (rolls)', fn: () => { p.r = p.r ? 0 : w.R; } },
+      { ic: 'node', t: 'Remove wheel', fn: () => { delete p.wheel; p.r = 0; model.nodes.forEach((q) => { if (q.on?.hub === i) delete q.on; }); for (const k of ['meshes', 'belts']) model[k] = model[k].filter((g) => g.a !== i && g.b !== i); reprep(); } },
+      { sep: 1 });
+  }
   items.push({ hd: 'Joint' },
     { ic: 'pin', t: 'Pivot', k: 'P', fn: set('pin'), on: p.pin }, { ic: 'roller', t: 'Roller', k: 'L', fn: set('roller'), on: p.roller },
     { ic: 'rail', t: 'Rail', k: 'K', fn: set('rail'), on: p.rail }, { ic: 'node', t: 'Free', fn: set(null) }, { sep: 1 },
@@ -278,13 +359,13 @@ function nodeItems(i) {
   return items;
 }
 function linkItems(k) {
-  const l = model.links[k], conv = (t) => () => { l.type = t; if (t !== 'rope' && l.path.length > 2) l.path = [l.path[0], l.path[l.path.length - 1]]; l.rest = restOf(l); delete l.k; };
+  const l = model.links[k], conv = (t) => () => { l.type = t; if (t !== 'rope' && t !== 'cable' && l.path.length > 2) l.path = [l.path[0], l.path[l.path.length - 1]]; l.rest = restOf(l); delete l.k; };
   return [{ hd: LINK_TYPES[l.type].label },
-    ...['rod', 'rope', 'elastic', 'spring'].filter((t) => t !== l.type).map((t) => ({ ic: t === 'elastic' ? 'elastic' : t, t: `→ ${LINK_TYPES[t].label}`, fn: conv(t) })),
+    ...Object.keys(LINK_TYPES).filter((t) => t !== l.type).map((t) => ({ ic: t, t: `→ ${LINK_TYPES[t].label}`, fn: conv(t) })),
     { sep: 1 },
     { ic: 'node', t: l.type === 'rope' ? 'Add pulley here' : 'Split here', fn: (lk) => lk && splitLink(k, lk.s, lk.x, lk.y) },
-    ...(l.type === 'rod' ? [{ ic: 'walk', t: l.ghost ? 'Make solid' : 'Make pass-through', fn: () => { if (l.ghost) delete l.ghost; else l.ghost = true; } }] : []),
-    { ic: 'bridge', t: l.breakAt ? `Strength ${l.breakAt} N…` : 'Set strength…', fn: () => { const v = prompt('Snaps above (N), blank for unbreakable', l.breakAt || ''); if (v !== null) { if (+v > 0) l.breakAt = +v; else delete l.breakAt; } } },
+    ...(LINK_TYPES[l.type].rigid ? [{ ic: 'walk', t: l.ghost ? 'Make solid' : 'Make pass-through', fn: () => { if (l.ghost) delete l.ghost; else l.ghost = true; } }] : []),
+    { ic: 'bridge', t: l.breakAt ? `Strength ${l.breakAt} N…` : 'Set strength…', fn: async () => { const v = await ask('Snaps above N (0 = never)', l.breakAt || 0); if (v !== null) { if (+v > 0) l.breakAt = +v; else delete l.breakAt; } } },
     { ic: 'clear', t: 'Delete', k: 'Del', fn: () => { model.links.splice(k, 1); selLink = -1; } }];
 }
 function selItems() {
@@ -296,7 +377,7 @@ function selItems() {
     { ic: 'pin', t: 'Pin all', fn: () => sel.forEach((i) => { model.nodes[i].pin = true; }) },
     { ic: 'node', t: 'Free all', fn: () => sel.forEach((i) => { const p = model.nodes[i]; p.pin = p.roller = p.rail = false; }) },
     { ic: 'rod', t: 'Brace (rods between neighbours)', fn: brace },
-    { ic: 'bridge', t: 'Set strength…', fn: () => { const v = prompt('Snaps above (N), blank for unbreakable'); if (v === null) return;
+    { ic: 'bridge', t: 'Set strength…', fn: async () => { const v = await ask('Snaps above N (0 = never)', 0); if (v === null) return;
       for (const l of model.links) if (l.path.every((j) => sel.has(j)) && !l.bone && !l.hidden) { if (+v > 0) l.breakAt = +v; else delete l.breakAt; } } },
     { sep: 1 }, { ic: 'clear', t: 'Delete', k: 'Del', fn: () => removeNodes(sel) }];
 }
@@ -335,7 +416,7 @@ function openMenu(cx, cy, sx, sy) {
   const el = $('menu');
   el.innerHTML = items.map((it, n) => it.hd ? `<div class="hd">${it.hd}</div>` : it.sep ? '<hr>' :
     `<div class="it" data-n="${n}">${icon(it.ic, 16)}<span>${it.t}${it.on ? ' ✓' : ''}</span>${it.k ? `<span class="k">${it.k}</span>` : ''}</div>`).join('');
-  el.onclick = (e) => { const d = e.target.closest('[data-n]'); if (!d) return; hideMenus(); items[+d.dataset.n].fn(items.ctx); renderInspector(); };
+  el.onclick = async (e) => { const d = e.target.closest('[data-n]'); if (!d) return; hideMenus(); if (editing()) record(); await items[+d.dataset.n].fn(items.ctx); renderInspector(); };
   renderInspector(); showPop(el, cx, cy);
 }
 
@@ -365,7 +446,7 @@ function openFly(gi, b) {
   showPop(el, r.right + 4, r.top, 'flex');
 }
 function setTool(id) {
-  tool = id; ropePath = null;
+  tool = id; ropePath = null; beltFrom = -1;
   const gi = TOOLS.findIndex((g) => g.some((t) => t.id === id)); if (gi >= 0) groupPick[gi] = id;
   renderRail();
 }
@@ -397,15 +478,19 @@ function renderInspector() {
   } else if (node >= 0) {
     const p = model.nodes[node];
     if (p.fig) { el.style.display = 'none'; return; }
-    el.innerHTML = `<label>${icon('node', 14)}<span class=v id=rx></span></label>
+    const w = p.wheel;
+    el.innerHTML = (w ? `<label>${icon(w.gear ? 'gear' : 'wheel', 14)}<span class=v id=wt></span></label><label>R cm ${num('w.R', w.R, 0.5)}</label>
+      <label>rpm ${num('w.rpm', w.rpm ?? 60, 5)}</label><label>max N·cm ${num('w.tmax', w.tmax ?? 300, 10)}</label><label>drag N·cm ${num('w.fric', w.fric || 0, 1)}</label>` : '') + `<label>${icon('node', 14)}<span class=v id=rx></span></label>
       <label>m kg ${num('mass', p.mass)}</label><label>Fx N ${num('fx', p.force?.[0])}</label><label>Fy N ${num('fy', p.force?.[1])}</label>
       <label>pole ${num('magnet', p.magnet, 1)}</label><label>r cm ${num('r', p.r, 0.5)}</label>`;
   } else { el.style.display = 'none'; return; }
   el.style.display = 'block';
+  el.querySelectorAll('input').forEach((inp) => inp.addEventListener('focus', () => { if (editing()) record(); }));
   el.querySelectorAll('input').forEach((inp) => inp.addEventListener('input', () => {
     const v = parseFloat(inp.value) || 0, k = inp.dataset.k;
     if (link >= 0 && el.querySelector('#lf')) { const l = model.links[link]; if (k === 'breakAt' && !v) delete l.breakAt; else l[k] = v; return; }
     const p = model.nodes[node];
+    if (k.startsWith('w.')) { p.wheel[k.slice(2)] = v; if (k === 'w.R') { p.wheel.R = Math.max(0.5, v); if (p.r) p.r = p.wheel.R; reprep(); } return; }
     if (k === 'fx' || k === 'fy') { p.force = p.force || [0, 0]; p.force[k === 'fx' ? 0 : 1] = v; if (!p.force[0] && !p.force[1]) p.force = null; }
     else p[k] = v;
   }));
@@ -413,6 +498,8 @@ function renderInspector() {
 function inspectorLive() {
   const lf = $('lf'), rx = $('rx');
   if (lf && model.links[selLink]) { const F = linkForce(model, model.links[selLink]); lf.textContent = `${Math.abs(F).toFixed(1)} N ${F > 0.05 ? 'pull' : F < -0.05 ? 'push' : ''}`; }
+  const wt = $('wt');
+  if (wt && sel.size === 1) { const w = model.nodes[[...sel][0]]?.wheel; if (w) wt.textContent = playing ? `${(w.w * 30 / Math.PI).toFixed(0)} rpm` : w.motor ? `hold ${Math.abs(w.torque || 0).toFixed(0)} N·cm` : ''; }
   if (rx && sel.size === 1) { const p = model.nodes[[...sel][0]]; if (p) rx.textContent = p.pin || p.roller || p.rail ? `R ${Math.hypot(p.rx || 0, p.ry || 0).toFixed(1)} N` : ''; }
 }
 
@@ -428,6 +515,20 @@ function label(x, y, text, color = COL.ink) {
   ctx.font = '10px "Space Mono", monospace'; const w = ctx.measureText(text).width;
   ctx.fillStyle = 'rgba(15,45,77,.85)'; ctx.fillRect(x - w / 2 - 2, y - 7, w + 4, 13);
   ctx.fillStyle = color; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(text, x, y);
+}
+// Spars, boards, beams and pipes drawn to width, like an as-built drawing.
+function stock(T, a, b, tint, ghost) {
+  const dx = b[0] - a[0], dy = b[1] - a[1], d = Math.hypot(dx, dy) || 1, ux = dx / d, uy = dy / d;
+  const h = Math.max(1.2, T.thick * view.s / 2), nx = -uy * h, ny = ux * h;
+  const quad = () => { ctx.beginPath(); ctx.moveTo(a[0] + nx, a[1] + ny); ctx.lineTo(b[0] + nx, b[1] + ny); ctx.lineTo(b[0] - nx, b[1] - ny); ctx.lineTo(a[0] - nx, a[1] - ny); ctx.closePath(); };
+  ctx.save(); ctx.lineCap = 'butt'; ctx.setLineDash(ghost ? [6, 3] : []);
+  ctx.globalAlpha = 0.85; ctx.fillStyle = tint || (T.hollow ? 'rgba(15,45,77,.9)' : T.color); quad(); ctx.fill(); ctx.globalAlpha = 1;
+  ctx.strokeStyle = tint || T.color; ctx.lineWidth = 1; quad(); ctx.stroke();
+  ctx.lineWidth = 0.8; ctx.strokeStyle = 'rgba(15,45,77,.55)';
+  if (T.ibeam && h > 3) { ctx.beginPath(); for (const f of [0.55, -0.55]) { ctx.moveTo(a[0] + nx * f, a[1] + ny * f); ctx.lineTo(b[0] + nx * f, b[1] + ny * f); } ctx.stroke(); }
+  if (T.grain && h > 2.5) { ctx.beginPath(); for (let t = 0.1; t < 0.95; t += 0.22) { const f = Math.sin(t * 9) * 0.4; ctx.moveTo(a[0] + dx * t + nx * f, a[1] + dy * t + ny * f); ctx.lineTo(a[0] + dx * (t + 0.12) + nx * f, a[1] + dy * (t + 0.12) + ny * f); } ctx.stroke(); }
+  if (T.hollow) { ctx.strokeStyle = tint || T.color; ctx.setLineDash([2, 3]); ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b); ctx.stroke(); }
+  ctx.restore();
 }
 function zigzag(ax, ay, bx, by) {
   const d = Math.hypot(bx - ax, by - ay) || 1, n = Math.max(4, Math.floor(d / 7)), ux = (bx - ax) / d, uy = (by - ay) / d;
@@ -509,10 +610,61 @@ function supportGlyph(p, x, y) {
   if (p.rail) { ctx.beginPath(); ctx.moveTo(x - 7, y - 12); ctx.lineTo(x - 7, y + 12); ctx.moveTo(x + 7, y - 12); ctx.lineTo(x + 7, y + 12); ctx.stroke(); }
 }
 
+// Where a rope leaves a wheel: on the outside of its bend, R from the hub.
+function ropePoints(l) {
+  const P = l.path, n = P.length;
+  return P.map((j, k) => {
+    const p = model.nodes[j], w = p.wheel; if (!w) return [[p.x, p.y], [p.x, p.y]];
+    const pr = model.nodes[P[Math.max(0, k - 1)]], nx = model.nodes[P[Math.min(n - 1, k + 1)]];
+    const tan = (from, to, side) => { const dx = to.x - from.x, dy = to.y - from.y, d = Math.hypot(dx, dy) || 1; return [-dy / d * side, dx / d * side]; };
+    if (k > 0 && k < n - 1) {
+      const ux = (p.x - pr.x), uy = (p.y - pr.y), vx = (nx.x - p.x), vy = (nx.y - p.y), cr = ux * vy - uy * vx > 0 ? 1 : -1;
+      const a = tan(pr, p, -cr), b = tan(p, nx, -cr);
+      return [[p.x + a[0] * w.R, p.y + a[1] * w.R], [p.x + b[0] * w.R, p.y + b[1] * w.R]];
+    }
+    const sg = l.endSgn?.[k ? 1 : 0] ?? 1, o = k ? tan(pr, p, sg) : tan(p, nx, -sg);
+    return [[p.x + o[0] * w.R, p.y + o[1] * w.R], [p.x + o[0] * w.R, p.y + o[1] * w.R]];
+  });
+}
+function drawWheel(p) {
+  const w = p.wheel, [x, y] = toS(p.x, p.y), R = w.R * view.s;
+  ctx.lineWidth = 1.5; ctx.strokeStyle = COL.ink; ctx.fillStyle = 'rgba(22,57,95,.75)';
+  if (w.gear) {
+    const n = Math.max(8, Math.round(2 * Math.PI * w.R / 1.3)), a0 = w.ang, h = Math.min(0.6, w.R * 0.15) * view.s;
+    ctx.beginPath();
+    for (let k = 0; k < n * 4; k++) { const a = a0 + k * Math.PI / (2 * n), r = (k % 4 < 2 ? R + h : R - h); ctx.lineTo(x + r * Math.cos(a), y + r * Math.sin(a)); }
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.setLineDash([2, 3]); ctx.lineWidth = 0.8; ctx.beginPath(); ctx.arc(x, y, R, 0, 7); ctx.stroke(); ctx.setLineDash([]);
+  } else {
+    ctx.beginPath(); ctx.arc(x, y, R, 0, 7); ctx.fill(); ctx.stroke();
+    if (R > 6) { ctx.beginPath(); ctx.arc(x, y, R - 2.5, 0, 7); ctx.lineWidth = 0.8; ctx.stroke(); }
+  }
+  ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(220,236,255,.6)'; ctx.beginPath();
+  const sp = w.gear ? 4 : R > 12 ? 6 : 3;
+  for (let k = 0; k < sp; k++) { const a = w.ang + k * 2 * Math.PI / sp; ctx.moveTo(x + Math.cos(a) * 3, y + Math.sin(a) * 3); ctx.lineTo(x + Math.cos(a) * (R - 3), y + Math.sin(a) * (R - 3)); }
+  ctx.stroke();
+  if (w.motor) { // motor: an arc arrow round the hub
+    const r = Math.max(7, Math.min(R * 0.55, 14)), a1 = -2.4 * w.motor, a2 = 0.5 * w.motor;
+    ctx.strokeStyle = COL.push; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x, y, r, Math.min(a1, a2), Math.max(a1, a2)); ctx.stroke();
+    const ex = x + r * Math.cos(a2), ey = y + r * Math.sin(a2), tx = -Math.sin(a2) * w.motor, ty = Math.cos(a2) * w.motor;
+    ctx.fillStyle = COL.push; ctx.beginPath(); ctx.moveTo(ex + tx * 5, ey + ty * 5); ctx.lineTo(ex - ty * 3.5, ey + tx * 3.5); ctx.lineTo(ex + ty * 3.5, ey - tx * 3.5); ctx.fill();
+  }
+}
+function drawBelt(g) {
+  const A = model.nodes[g.a], B = model.nodes[g.b]; if (!A?.wheel || !B?.wheel) return;
+  const dx = B.x - A.x, dy = B.y - A.y, d = Math.hypot(dx, dy); if (d < 0.1) return;
+  const base = Math.atan2(dy, dx), off = Math.acos(Math.max(-1, Math.min(1, (A.wheel.R - B.wheel.R) / d)));
+  ctx.strokeStyle = '#c8a46a'; ctx.lineWidth = 2; ctx.beginPath();
+  for (const s of [1, -1]) { const a = base + s * off; ctx.moveTo(...toS(A.x + A.wheel.R * Math.cos(a), A.y + A.wheel.R * Math.sin(a))); ctx.lineTo(...toS(B.x + B.wheel.R * Math.cos(a), B.y + B.wheel.R * Math.sin(a))); }
+  ctx.stroke();
+}
+
 function draw() {
   const w = W(), h = H();
   ctx.clearRect(0, 0, w, h);
   grid(w, h); drawGround(w);
+  for (const p of model.nodes) if (p.wheel && !p.shape) drawWheel(p);
+  for (const g of model.belts || []) drawBelt(g);
 
   model.links.forEach((l, k) => {
     if (l.hidden || l.bone) return;
@@ -521,13 +673,22 @@ function draw() {
     ctx.strokeStyle = col; ctx.lineCap = 'round'; ctx.lineWidth = T.width + (showForces ? Math.min(5, Math.abs(F) / 50) : 0);
     ctx.setLineDash(l.ghost ? [6, 3] : T.dash || []);
     const pts = l.path.map((j) => toS(model.nodes[j].x, model.nodes[j].y));
+    if (l.type === 'rope' && l.path.some((j) => model.nodes[j].wheel)) {
+      const rp = ropePoints(l);
+      for (let s = 1; s < rp.length; s++) { ctx.beginPath(); ctx.moveTo(...toS(...rp[s - 1][1])); ctx.lineTo(...toS(...rp[s][0])); ctx.stroke(); }
+      if (showForces) for (const sp of ropeTensions(model, l)) if (sp.T > 0.3) {
+        const a = toS(...rp[sp.a][1]), b = toS(...rp[sp.a + 1][0]); label((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, sp.T.toFixed(sp.T > 99 ? 0 : 1), COL.tension);
+      }
+      return;
+    }
     for (let s = 1; s < pts.length; s++) {
-      if (T.zigzag) zigzag(...pts[s - 1], ...pts[s]);
+      if (T.thick) stock(T, pts[s - 1], pts[s], col !== T.color ? col : null, l.ghost);
+      else if (T.zigzag) zigzag(...pts[s - 1], ...pts[s]);
       else { ctx.beginPath(); ctx.moveTo(...pts[s - 1]); ctx.lineTo(...pts[s]); ctx.stroke(); }
     }
     ctx.setLineDash([]);
     if (k === selLink) { ctx.strokeStyle = COL.sel; ctx.lineWidth = 1; ctx.setLineDash([3, 3]); ctx.beginPath(); pts.forEach((p, n) => n ? ctx.lineTo(...p) : ctx.moveTo(...p)); ctx.stroke(); ctx.setLineDash([]); }
-    for (let s = 1; s < pts.length - 1; s++) { // pulley wheels
+    for (let s = 1; s < pts.length - 1; s++) if (!model.nodes[l.path[s]].wheel) { // ideal pulleys
       const rr = Math.max(5, view.s * 1.2); ctx.strokeStyle = LINK_TYPES.rope.color; ctx.lineWidth = 1.5;
       ctx.beginPath(); ctx.arc(...pts[s], rr, 0, 7); ctx.stroke(); ctx.beginPath(); ctx.arc(...pts[s], 1.5, 0, 7); ctx.stroke();
     }
@@ -568,10 +729,14 @@ function draw() {
   });
 
   // gestures
+  if (beltFrom >= 0 && model.nodes[beltFrom]) { const p = model.nodes[beltFrom], [x, y] = toS(p.x, p.y); ctx.strokeStyle = COL.sel; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.arc(x, y, p.wheel.R * view.s + 4, 0, 7); ctx.stroke(); ctx.setLineDash([]); }
+  if (drag?.kind === 'wheel' && drag.cur) { const p = model.nodes[drag.i], [x, y] = toS(p.x, p.y), r = Math.hypot(drag.cur[0] - x, drag.cur[1] - y);
+    ctx.strokeStyle = COL.sel; ctx.setLineDash([4, 3]); ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.stroke(); ctx.setLineDash([]); label(x, y - r - 10, `R ${(r / view.s).toFixed(1)} cm`, COL.muted); }
   if (hoverTg && hover) {
     const [x, y] = hoverTg.kind === 'node' ? toS(model.nodes[hoverTg.i].x, model.nodes[hoverTg.i].y) : toS(hoverTg.x, hoverTg.y);
     ctx.strokeStyle = COL.sel; ctx.lineWidth = 1;
     if (hoverTg.kind === 'node') { ctx.beginPath(); ctx.arc(x, y, 8, 0, 7); ctx.stroke(); }
+    else if (hoverTg.kind === 'rim') { ctx.beginPath(); ctx.arc(x, y, 5, 0, 7); ctx.moveTo(x - 8, y); ctx.lineTo(x + 8, y); ctx.stroke(); }
     else if (hoverTg.kind === 'link') { ctx.beginPath(); ctx.moveTo(x - 6, y - 6); ctx.lineTo(x + 6, y + 6); ctx.moveTo(x + 6, y - 6); ctx.lineTo(x - 6, y + 6); ctx.stroke(); }
     else { ctx.beginPath(); ctx.moveTo(x - 5, y); ctx.lineTo(x + 5, y); ctx.moveTo(x, y - 5); ctx.lineTo(x, y + 5); ctx.stroke(); }
   }
@@ -630,21 +795,23 @@ function syncChrome() {
   $('play').innerHTML = icon(playing ? 'stop' : 'play'); $('play').classList.toggle('on', playing);
   $('grav').classList.toggle('on', gravity); $('forces').classList.toggle('on', showForces); $('snap').classList.toggle('on', snapOn);
   $('groundBtn').classList.toggle('on', model.ground != null);
-  for (const id of ['save', 'open', 'pasteJson', 'clear', 'unload', 'libBtn']) $(id).disabled = playing;
+  for (const id of ['save', 'open', 'pasteJson', 'clear', 'unload', 'libBtn', 'undoBtn', 'redoBtn']) $(id).disabled = playing;
 }
 function save() { localStorage.setItem(STORE, JSON.stringify(serialize())); flash('save'); }
 function flash(id) { const b = $(id); b.classList.add('on'); setTimeout(() => b.classList.remove('on'), 400); }
 function openLib() {
   const el = $('lib'), groups = [...new Set(PRESETS.map((p) => p.group))];
   el.innerHTML = groups.map((g) => `<div class="hd">${g}</div><div class="grid">${PRESETS.filter((p) => p.group === g).map((p) => `<button data-p="${p.id}">${p.name}</button>`).join('')}</div>`).join('');
-  el.onclick = (e) => { const b = e.target.closest('[data-p]'); if (!b) return; const p = PRESETS.find((x) => x.id === b.dataset.p); load(p.make ? p.make() : p); fit(); hideMenus(); };
+  el.onclick = (e) => { const b = e.target.closest('[data-p]'); if (!b) return; const p = PRESETS.find((x) => x.id === b.dataset.p); record(); load(p.make ? p.make() : p); fit(); hideMenus(); };
   const r = $('libBtn').getBoundingClientRect(); showPop(el, r.right - 280, r.bottom + 4);
 }
 
-const icons = { libBtn: 'library', save: 'save', open: 'open', copyJson: 'copy', pasteJson: 'paste', clear: 'clear', grav: 'gravity', forces: 'forces', snap: 'snap', groundBtn: 'ground', unload: 'unload', fit: 'fit' };
+const icons = { undoBtn: 'undo', redoBtn: 'redo', libBtn: 'library', save: 'save', open: 'open', copyJson: 'copy', pasteJson: 'paste', clear: 'clear', grav: 'gravity', forces: 'forces', snap: 'snap', groundBtn: 'ground', unload: 'unload', fit: 'fit' };
 for (const [id, ic] of Object.entries(icons)) $(id).innerHTML = icon(ic);
 $('libBtn').onclick = (e) => { e.stopPropagation(); $('lib').style.display === 'block' ? hideMenus() : openLib(); };
 $('play').onclick = togglePlay;
+$('undoBtn').onclick = undo;
+$('redoBtn').onclick = redo;
 $('grav').onclick = () => { gravity = !gravity; syncChrome(); };
 $('forces').onclick = () => { showForces = !showForces; syncChrome(); };
 $('snap').onclick = () => { snapOn = !snapOn; syncChrome(); };
@@ -653,12 +820,12 @@ $('unload').onclick = unload;
 $('fit').onclick = fit;
 $('save').onclick = save;
 $('open').onclick = () => { const s = localStorage.getItem(STORE); if (s) { load(JSON.parse(s)); fit(); flash('open'); } };
-$('clear').onclick = () => { if (confirm('Clear the sheet?')) load(blank()); };
-$('copyJson').onclick = async () => { const json = JSON.stringify(serialize()); try { await navigator.clipboard.writeText(json); flash('copyJson'); } catch { prompt('Copy:', json); } };
+$('clear').onclick = () => { record(); load(blank()); };
+$('copyJson').onclick = async () => { const json = JSON.stringify(serialize()); try { await navigator.clipboard.writeText(json); flash('copyJson'); } catch { ask('Copy this', json.replace(/"/g, '&quot;')); } };
 $('pasteJson').onclick = async () => {
   let s = ''; try { s = await navigator.clipboard.readText(); } catch { /* fall through to prompt */ }
-  if (!s || !s.trim().startsWith('{')) s = prompt('Paste a drawing:') || '';
-  try { if (s) { load(JSON.parse(s)); fit(); } } catch { flash('pasteJson'); }
+  if (!s || !s.trim().startsWith('{')) s = (await ask('Paste a drawing', '')) || '';
+  try { if (s) { const d = JSON.parse(s); record(); load(d); fit(); } } catch { flash('pasteJson'); }
 };
 
 addEventListener('resize', resize);
