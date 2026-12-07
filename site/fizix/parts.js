@@ -1,4 +1,4 @@
-// Moment of Truth: the parts library and preset machines.
+// Fizix: the parts library and preset machines.
 // A model is nodes (points with optional pin / roller / weight / magnet / push)
 // plus links between them. Every link is a spring with its own rules:
 //   rod      stiff both ways (struts, beams, lever arms, frames)

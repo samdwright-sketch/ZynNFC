@@ -1,4 +1,4 @@
-// Moment of Truth: the solver. Damped relaxation of a spring network: every
+// Fizix: the solver. Damped relaxation of a spring network: every
 // step adds up the forces on each node and nudges it, until nothing moves.
 // What is left in each link is its internal force; what a support has to
 // push back with is its reaction. Good enough to see where load goes; not FEA.

@@ -1,4 +1,4 @@
-// Moment of Truth: canvas, tools and rendering. Model shape is in parts.js,
+// Fizix: canvas, tools and rendering. Model shape is in parts.js,
 // physics in sim.js. The drawn model is the unloaded shape; "Unload" puts
 // every node back where you drew it.
 
@@ -7,7 +7,7 @@ import { step, stableDt, setRest, linkForce } from './sim.js';
 
 const $ = (id) => document.getElementById(id);
 const cv = $('cv'), ctx = cv.getContext('2d');
-const STORE = 'moment-of-truth:v1';
+const STORE = 'fizix:v1';
 
 let model = { nodes: [], links: [] };
 let drawn = null;            // snapshot of positions as drawn
