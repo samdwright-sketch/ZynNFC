@@ -4,76 +4,102 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
-<meta name="theme-color" content="#0d1117">
+<meta name="theme-color" content="#0f2d4d">
 <title>Fizix</title>
 <link rel="icon" href="../icons/peen-64.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Silkscreen&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
-<!-- Fizix: a 2D simple-machines sandbox for PEEN. Draw levers,
-     pulleys, ropes, elastics, springs and magnets, hang weights, and see
-     where the force goes. A puzzle game built on it may come later as
-     "Vector? Hardly Know 'Er!". -->
+<!-- Fizix: a 2D simple-machines sandbox for PEEN, drawn like a blueprint.
+     Levers, pulleys, ropes, elastics, springs, magnets, weights, and stick
+     people who have to live with your engineering. A puzzle game built on it
+     may come later as "Vector? Hardly Know 'Er!". -->
 <style>
-  :root { --bg: #0d1117; --panel: #161b22; --line: #30363d; --ink: #e6edf3; --muted: #8b949e; --accent: #f6c453;
-    --tension: #58a6ff; --compress: #ff7b72; --react: #3fb950; --pixel: "Silkscreen", monospace; --mono: "Space Mono", monospace; }
+  :root { --bg: #0f2d4d; --panel: #0b2340; --panel2: #102f52; --line: #2d5680; --ink: #dcecff; --muted: #7d9cc0; --accent: #ffd166;
+    --pixel: "Silkscreen", monospace; --mono: "Space Mono", monospace; --r: 2px; }
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font: 13px/1.4 var(--mono); overflow: hidden; }
-  body { display: grid; grid-template-rows: auto auto 1fr auto; height: 100svh; }
-  .peen { display: flex; justify-content: space-between; align-items: center; padding: calc(6px + env(safe-area-inset-top, 0px)) 10px 6px;
-    font: 11px/1 var(--pixel); letter-spacing: .1em; border-bottom: 1px solid var(--line); }
-  .peen a { color: var(--ink); text-decoration: none; padding: 5px 8px; border: 1px solid var(--line); }
-  .peen b { color: var(--accent); font-weight: 400; }
-  .bar { display: flex; gap: 6px; padding: 6px 8px; overflow-x: auto; border-bottom: 1px solid var(--line); background: var(--panel); scrollbar-width: none; }
-  .bar .grp { display: flex; gap: 4px; align-items: center; padding-right: 8px; border-right: 1px solid var(--line); }
-  .bar .grp:last-child { border-right: 0; }
-  .bar .gl { font: 9px var(--pixel); color: var(--muted); writing-mode: vertical-rl; transform: rotate(180deg); }
-  button, select { font: inherit; color: var(--ink); background: #21262d; border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; cursor: pointer; white-space: nowrap; }
-  button.on { background: var(--accent); color: #111; border-color: var(--accent); }
-  button .ic { margin-right: 3px; }
-  #stage { position: relative; min-height: 0; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font: 12px/1.4 var(--mono); overflow: hidden;
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  body { display: grid; grid-template: "top top" auto "rail stage" 1fr "foot foot" auto / auto 1fr; height: 100svh; }
+  .top { grid-area: top; display: flex; align-items: center; gap: 2px; padding: calc(4px + env(safe-area-inset-top, 0px)) 6px 4px;
+    background: var(--panel); border-bottom: 1px solid var(--line); }
+  .top .brand { font: 11px var(--pixel); letter-spacing: .15em; color: var(--accent); padding: 0 8px; }
+  .sp { flex: 1; }
+  .ib { display: inline-grid; place-items: center; width: 34px; height: 34px; padding: 0; color: var(--ink); background: transparent;
+    border: 1px solid transparent; border-radius: var(--r); cursor: pointer; position: relative; text-decoration: none; }
+  .ib:hover { background: var(--panel2); border-color: var(--line); }
+  .ib.on { background: var(--accent); color: #0b2340; border-color: var(--accent); }
+  .ib[disabled] { opacity: .35; pointer-events: none; }
+  .ib .more { position: absolute; right: 2px; bottom: 2px; width: 0; height: 0; border-left: 5px solid transparent; border-bottom: 5px solid currentColor; opacity: .7; }
+  .sep { width: 1px; height: 22px; background: var(--line); margin: 0 4px; }
+  .rail { grid-area: rail; display: flex; flex-direction: column; gap: 2px; padding: 6px 4px; background: var(--panel); border-right: 1px solid var(--line); }
+  .rail .sep { width: 22px; height: 1px; margin: 4px auto; }
+  #stage { grid-area: stage; position: relative; min-height: 0; overflow: hidden; }
   canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; }
-  #tip { position: absolute; left: 8px; bottom: 8px; right: 8px; color: var(--muted); font-size: 12px; pointer-events: none; }
-  #note { position: absolute; left: 8px; top: 8px; max-width: min(420px, 70%); background: rgba(22, 27, 34, .9); border: 1px solid var(--line);
-    border-radius: 8px; padding: 8px 10px; font-size: 12px; display: none; }
-  #note b { color: var(--accent); }
-  #insp { position: absolute; right: 8px; top: 8px; width: 230px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
-    padding: 10px; display: none; font-size: 12px; }
-  #insp h3 { margin: 0 0 8px; font: 11px var(--pixel); color: var(--accent); }
-  #insp label { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 4px 0; }
-  #insp input[type=number] { width: 80px; font: inherit; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 4px; padding: 3px; }
-  #insp .ro { color: var(--muted); }
-  .foot { display: flex; gap: 6px; align-items: center; padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--line);
-    background: var(--panel); overflow-x: auto; }
-  .foot .sp { flex: 1; }
-  .legend { display: flex; gap: 10px; font-size: 11px; color: var(--muted); white-space: nowrap; }
-  .legend i { display: inline-block; width: 14px; height: 4px; vertical-align: middle; margin-right: 4px; }
-  [data-peen-footer] { font-size: 10px; opacity: .55; white-space: nowrap; }
+  .foot { grid-area: foot; display: flex; align-items: center; gap: 2px; padding: 3px 6px calc(3px + env(safe-area-inset-bottom, 0px));
+    background: var(--panel); border-top: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+  #play.on { background: #3fb950; border-color: #3fb950; }
+  .readout { color: var(--muted); font-size: 11px; min-width: 64px; text-align: right; white-space: nowrap; padding: 0 4px; }
+  .chip { display: inline-block; width: 12px; height: 3px; margin: 0 2px; }
+  [data-peen-footer] { font-size: 10px; opacity: .5; white-space: nowrap; padding-left: 8px; }
+
+  .pop { position: fixed; z-index: 20; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, .35); padding: 3px; display: none; }
+  .pop.flyout { display: none; gap: 2px; }
+  .menu .it { display: flex; align-items: center; gap: 8px; padding: 5px 10px 5px 6px; cursor: pointer; white-space: nowrap; border-radius: var(--r); }
+  .menu .it:hover { background: var(--panel2); }
+  .menu .it .k { margin-left: auto; padding-left: 16px; color: var(--muted); font-size: 10px; }
+  .menu .it svg { color: var(--muted); }
+  .menu hr { border: 0; border-top: 1px solid var(--line); margin: 3px 0; }
+  .menu .hd { font: 9px var(--pixel); color: var(--muted); padding: 4px 6px 2px; letter-spacing: .1em; }
+  #lib { width: 280px; max-height: 70vh; overflow: auto; }
+  #lib .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; padding: 0 3px 4px; }
+  #lib button { font: inherit; font-size: 11px; color: var(--ink); background: var(--panel2); border: 1px solid var(--line); border-radius: var(--r);
+    padding: 6px; text-align: left; cursor: pointer; }
+  #lib button:hover { border-color: var(--accent); }
+  #tt { position: fixed; z-index: 30; pointer-events: none; background: #061527; color: var(--ink); border: 1px solid var(--line); border-radius: var(--r);
+    padding: 5px 8px; font-size: 11px; white-space: pre; display: none; max-width: 320px; }
+  #tt b { color: var(--accent); font-weight: 400; }
+  #insp { position: absolute; right: 6px; top: 6px; width: 190px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r);
+    padding: 6px 8px; display: none; font-size: 11px; }
+  #insp label { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin: 3px 0; color: var(--muted); }
+  #insp input { width: 78px; font: inherit; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: var(--r); padding: 2px 4px; }
+  #insp .v { color: var(--ink); }
 </style>
 </head>
 <body>
-<div class="peen"><a href="../hub/">◀ PEEN</a><span><b>FIZIX</b> · simple machines</span></div>
-<div class="bar" id="tools"></div>
-<div id="stage">
-  <canvas id="cv"></canvas>
-  <div id="note"></div>
-  <div id="insp"></div>
-  <div id="tip"></div>
-</div>
-<div class="foot">
-  <button id="play">⏸ Pause</button>
-  <button id="grav" class="on">⬇ Gravity</button>
-  <button id="labels" class="on">123 Forces</button>
-  <button id="reset" title="Back to how you drew it">↺ Unload</button>
-  <select id="presets"><option value="">Machines…</option></select>
-  <button id="save">💾</button>
-  <button id="load">📂</button>
-  <button id="export" title="Copy JSON">⧉ Copy</button>
-  <button id="clear">🗑</button>
+<div class="top">
+  <a class="ib" href="../hub/" data-tip="PEEN hub"><span style="font:11px var(--pixel)">◀</span></a>
+  <span class="brand">FIZIX</span>
   <span class="sp"></span>
-  <span class="legend"><span><i style="background:var(--tension)"></i>pull</span><span><i style="background:var(--compress)"></i>push</span><span><i style="background:var(--react)"></i>reaction</span></span>
+  <button class="ib" id="libBtn" data-tip="Machines"></button>
+  <span class="sep"></span>
+  <button class="ib" id="save" data-tip="Save · Ctrl+S"></button>
+  <button class="ib" id="open" data-tip="Open saved"></button>
+  <button class="ib" id="copyJson" data-tip="Copy drawing as text"></button>
+  <button class="ib" id="pasteJson" data-tip="Paste drawing from text"></button>
+  <button class="ib" id="clear" data-tip="Clear"></button>
+</div>
+<div class="rail" id="rail"></div>
+<div id="stage"><canvas id="cv"></canvas><div id="insp"></div></div>
+<div class="foot">
+  <button class="ib" id="play" data-tip="Play · Space\nRuns time. Stop puts everything back."></button>
+  <span class="readout" id="clock"></span>
+  <span class="sep"></span>
+  <button class="ib on" id="grav" data-tip="Gravity"></button>
+  <button class="ib on" id="forces" data-tip="Forces\n<span class=chip style=background:#7fd4ff></span>pull <span class=chip style=background:#ff8a7a></span>push <span class=chip style=background:#9cff8a></span>reaction"></button>
+  <button class="ib on" id="snap" data-tip="Snap to grid · G\nHold Alt to draw freeform."></button>
+  <button class="ib" id="groundBtn" data-tip="Ground"></button>
+  <button class="ib" id="unload" data-tip="Unload\nBack to the drawn shape."></button>
+  <button class="ib" id="fit" data-tip="Fit · Z"></button>
+  <span class="sp"></span>
+  <span class="readout" id="coords"></span>
   <span data-peen-footer>powered by PEEN-<em>IS</em></span>
 </div>
+<div class="pop menu" id="menu"></div>
+<div class="pop flyout" id="fly"></div>
+<div class="pop menu" id="lib"></div>
+<div id="tt"></div>
 <script type="module" src="app.js"></script>
 </body>
 </html>
