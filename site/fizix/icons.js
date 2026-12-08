@@ -56,6 +56,10 @@ export const ICONS = {
   band: "<path d=\"M4 8c0-2 3-3 8-3s8 1 8 3-3 3-8 3-8-1-8-3z\"/><path d=\"M4 16c0-2 3-3 8-3s8 1 8 3-3 3-8 3-8-1-8-3z\"/>",
   latch: "<path d=\"M5 4v16M5 8h8l3 3-3 3H5\"/><circle cx=\"18\" cy=\"18\" r=\"2\"/>",
   limit: "<path d=\"M4 6v12M20 6v12\"/><path d=\"M8 12h8\" stroke-dasharray=\"2 3\"/><path d=\"M7 9l-3 3 3 3M17 9l3 3-3 3\"/>",
+  leaf: "<path d=\"M3 20h5\"/><path d=\"M5 20V17\"/><path d=\"M5 17c5 0 11-3 15-10\" stroke-width=\"2.5\"/><circle cx=\"20\" cy=\"7\" r=\"1.5\"/>",
+  flex: "<path d=\"M4 18L12 12L20 18\"/><path d=\"M8.5 14.6a5 5 0 0 1 7 0\"/><path d=\"M14.3 12.8l1.3 1.8-2 .5\"/><circle cx=\"12\" cy=\"12\" r=\"1.2\"/>",
+  ratchet: "<path d=\"M12 3l2.5 4.5L19 6l-1 5 4 2-4 2 1 5-4.5-1.5L12 21l-2.5-4.5L5 18l1-5-4-2 4-2-1-5 4.5 1.5z\"/><circle cx=\"12\" cy=\"12\" r=\"2\"/>",
+  cam: "<path d=\"M12 4c5 0 8 4 8 8s-4 7-8 7-7-3-7-6 3-9 7-9z\"/><circle cx=\"10\" cy=\"13\" r=\"1.5\"/><path d=\"M14 2v2\"/>",
   ground: "<path d=\"M3 13h18M5 18l3-5M10 18l3-5M15 18l3-5\"/>",
 };
 export const icon = (name, size = 20) => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ''}</svg>`;

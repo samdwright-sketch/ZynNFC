@@ -3,9 +3,9 @@
 // Edit mode: what you draw is the unloaded shape (kept in `drawn`) and the
 // solver shows the static answer live. Play: real time; Stop restores.
 
-import { LINK_TYPES, TOOLS, PRESETS, BANDS, BODY_K, KMASS, stickman, anvil, boulder, solid } from './parts.js';
+import { LINK_TYPES, TOOLS, PRESETS, BANDS, BODY_K, KMASS, stickman, anvil, boulder, solid, leaf, tuneLeaf } from './parts.js';
 import { MATERIALS, nodeMat } from './materials.js';
-import { step, stableDt, linkForce, linkLength, prepRope, ropeTensions, energy, keOf, bandRest } from './sim.js';
+import { step, stableDt, linkForce, linkLength, prepRope, ropeTensions, energy, keOf, bandRest, bendAngle, bendTorque } from './sim.js';
 import { icon } from './icons.js';
 
 const $ = (id) => document.getElementById(id);
@@ -20,32 +20,34 @@ let view = { x: 0, y: 0, s: 8 };
 let sel = new Set(), selLink = -1, drag = null, ropePath = null, bodyPts = null, hover = null, hoverTg = null, clip = null, mods = {};
 const groupPick = TOOLS.map((g) => g[0].id); // the tool each rail flyout shows
 
-function blank() { return { nodes: [], links: [], ground: null, figs: {}, meshes: [], belts: [] }; }
+function blank() { return { nodes: [], links: [], ground: null, figs: {}, meshes: [], belts: [], racks: [] }; }
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
 // ---------- Model ----------
 function snapshot() { drawn = model.nodes.map((p) => [p.x, p.y]); }
-function restOf(l) { if (LINK_TYPES[l.type].band) { delete l.spans; return bandRest(l); } const L = linkLength(model, l, drawn); if (l.type === 'rope') { l.rest = L; prepRope(model, l, drawn); } else { delete l.spans; delete l.wraps; } return L; }
+function restOf(l) { if (LINK_TYPES[l.type].torsion) l.a0 = bendAngle(model, l, drawn); if (LINK_TYPES[l.type].band) { delete l.spans; return bandRest(l); } const L = linkLength(model, l, drawn); if (l.type === 'rope') { l.rest = L; prepRope(model, l, drawn); } else { delete l.spans; delete l.wraps; } return L; }
 const reprep = () => model.links.forEach((l) => { if (l.type === 'rope') prepRope(model, l, drawn); });
 function addNode(x, y, o = {}) { model.nodes.push({ x, y, vx: 0, vy: 0, ...o }); drawn.push([x, y]); return model.nodes.length - 1; }
 function addLink(type, path, o = {}) { const l = { type, path, ...o }; l.rest = restOf(l); model.links.push(l); return l; }
+// The m.n / m.l interface the part builders in parts.js draw through.
+const builder = () => ({ nodes: model.nodes, links: model.links, figs: model.figs, n: (x, y, o) => addNode(x, y, o), l: (t, p, o) => addLink(t, p, o) });
 function load(data) {
   model = { nodes: data.nodes.map((p) => ({ vx: 0, vy: 0, ...p })), links: data.links.map((l) => ({ ...l, path: [...l.path] })),
-    ground: data.ground ?? null, ...(data.groundMat ? { groundMat: data.groundMat } : {}), figs: clone(data.figs || {}), meshes: clone(data.meshes || []), belts: clone(data.belts || []) };
+    ground: data.ground ?? null, ...(data.groundMat ? { groundMat: data.groundMat } : {}), figs: clone(data.figs || {}), meshes: clone(data.meshes || []), belts: clone(data.belts || []), racks: clone(data.racks || []).map(({ slip, ...g }) => g) };
   for (const p of model.nodes) if (p.wheel) { p.wheel = { ...p.wheel, ang: 0, w: 0 }; }
   for (const p of model.nodes) if (p.slider) { p.rail = true; delete p.slider; }
   snapshot();
   for (const l of model.links) { if (l.rest == null) l.rest = restOf(l); else if (l.type === 'rope') prepRope(model, l, drawn); }
-  sel.clear(); selLink = -1; ropePath = null; renderInspector(); syncChrome();
+  sel.clear(); selLink = -1; ropePath = null; traces = new Map(); renderInspector(); syncChrome();
 }
 function serialize() {
   return {
     nodes: model.nodes.map(({ vx, vy, rx, ry, contact, held, ang, ...p }, i) => ({ ...p, ...(p.wheel ? { wheel: { ...p.wheel, ang: 0, w: 0, torque: undefined } } : {}), x: +drawn[i][0].toFixed(2), y: +drawn[i][1].toFixed(2) })),
     links: model.links.map(({ spans, wraps, ...l }) => ({ ...l, rest: +l.rest.toFixed(2) })), ground: model.ground, groundMat: model.groundMat, figs: model.figs,
-    meshes: model.meshes, belts: model.belts,
+    meshes: model.meshes, belts: model.belts, racks: (model.racks || []).map(({ slip, ...g }) => g),
   };
 }
-function unload() { model.nodes.forEach((p, i) => { p.x = drawn[i][0]; p.y = drawn[i][1]; p.vx = p.vy = 0; if (p.wheel) { p.wheel.ang = 0; p.wheel.w = 0; } }); }
+function unload() { for (const g of model.racks || []) delete g.slip; model.nodes.forEach((p, i) => { p.x = drawn[i][0]; p.y = drawn[i][1]; p.vx = p.vy = 0; if (p.wheel) { p.wheel.ang = 0; p.wheel.w = 0; } }); }
 
 // Everything that moves together: a group, or a whole person.
 function family(i) {
@@ -56,12 +58,22 @@ function family(i) {
 }
 function removeNodes(set) {
   const all = new Set(); set.forEach((i) => family(i).forEach((j) => all.add(j)));
+  removeExact(all);
+}
+// Fold joint src into dst: everything attached to src now hangs on dst.
+function mergeNode(src, dst) {
+  for (const l of model.links) l.path = l.path.map((j) => j === src ? dst : j);
+  for (const p of model.nodes) if (p.on?.hub === src) p.on.hub = dst;
+  removeExact(new Set([src]));
+}
+function removeExact(all) {
   const map = []; let k = 0;
   model.nodes.forEach((_, i) => { map[i] = all.has(i) ? -1 : k++; });
   model.nodes = model.nodes.filter((_, i) => !all.has(i)); drawn = drawn.filter((_, i) => !all.has(i));
-  model.links = model.links.map((l) => ({ ...l, path: l.path.filter((j) => map[j] >= 0).map((j) => map[j]) })).filter((l) => l.path.length > 1);
+  model.links = model.links.map((l) => ({ ...l, path: l.path.filter((j) => map[j] >= 0).map((j) => map[j]) })).filter((l) => l.path.length > (LINK_TYPES[l.type].torsion ? 2 : 1));
   for (const p of model.nodes) if (p.on) p.on.hub = map[p.on.hub];
   for (const k of ['meshes', 'belts']) model[k] = (model[k] || []).filter((g) => map[g.a] >= 0 && map[g.b] >= 0).map((g) => ({ a: map[g.a], b: map[g.b] }));
+  model.racks = (model.racks || []).filter((g) => map[g.hub] >= 0 && map[g.rack] >= 0).map((g) => ({ ...g, hub: map[g.hub], rack: map[g.rack] }));
   reprep();
   for (const f of Object.keys(model.figs)) if (!model.nodes.some((p) => p.fig === f)) delete model.figs[f];
   sel.clear(); selLink = -1; renderInspector();
@@ -78,7 +90,8 @@ function copySel() {
   clip = { nodes: idx.map((i) => { const q = { ...clone(model.nodes[i]), x: drawn[i][0], y: drawn[i][1] }; if (q.on) { if (map.has(q.on.hub)) q.on.hub = map.get(q.on.hub); else delete q.on; } return q; }),
     links: model.links.filter((l) => l.path.every((j) => map.has(j))).map((l) => ({ ...clone(l), path: l.path.map((j) => map.get(j)) })),
     meshes: (model.meshes || []).filter((g) => map.has(g.a) && map.has(g.b)).map((g) => ({ a: map.get(g.a), b: map.get(g.b) })),
-    belts: (model.belts || []).filter((g) => map.has(g.a) && map.has(g.b)).map((g) => ({ a: map.get(g.a), b: map.get(g.b) })) };
+    belts: (model.belts || []).filter((g) => map.has(g.a) && map.has(g.b)).map((g) => ({ a: map.get(g.a), b: map.get(g.b) })),
+    racks: (model.racks || []).filter((g) => map.has(g.hub) && map.has(g.rack)).map(({ slip, ...g }) => ({ ...g, hub: map.get(g.hub), rack: map.get(g.rack) })) };
 }
 function pasteClip(dx = 5, dy = 5) {
   if (!clip) return;
@@ -88,13 +101,15 @@ function pasteClip(dx = 5, dy = 5) {
   for (const p of clip.nodes) {
     const q = { ...clone(p) };
     if (q.body) { bodyMap[q.body] ||= newBody(); q.body = q.group = bodyMap[q.body]; }
+    if (q.leaf) { bodyMap[q.leaf] ||= 'lf' + Date.now().toString(36) + Object.keys(bodyMap).length; q.leaf = q.group = bodyMap[q.leaf]; }
     if (q.fig) { if (!figMap[q.fig]) { let n = 0; while (model.figs['f' + n] || Object.values(figMap).includes('f' + n)) n++; figMap[q.fig] = 'f' + n;
       model.figs[figMap[q.fig]] = { walk: 0, ko: false }; } q.fig = figMap[q.fig]; }
     sel.add(addNode(p.x + dx, p.y + dy, q)); model.nodes[model.nodes.length - 1].x = p.x + dx; model.nodes[model.nodes.length - 1].y = p.y + dy;
   }
   for (let k = base; k < model.nodes.length; k++) if (model.nodes[k].on) model.nodes[k].on.hub += base;
-  for (const l of clip.links) { const c = { ...clone(l), path: l.path.map((j) => j + base) }; if (c.body) c.body = bodyMap[c.body]; model.links.push(c); if (c.type === 'rope') prepRope(model, c, drawn); }
+  for (const l of clip.links) { const c = { ...clone(l), path: l.path.map((j) => j + base) }; if (c.body) c.body = bodyMap[c.body]; if (c.leaf) c.leaf = bodyMap[c.leaf]; model.links.push(c); if (c.type === 'rope') prepRope(model, c, drawn); }
   for (const k of ['meshes', 'belts']) for (const g of clip[k] || []) model[k].push({ a: g.a + base, b: g.b + base });
+  for (const g of clip.racks || []) (model.racks ||= []).push({ ...clone(g), hub: g.hub + base, rack: g.rack + base });
 }
 
 // ---------- Undo ----------
@@ -128,17 +143,18 @@ function fit() {
   let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
   for (const p of model.nodes) { a = Math.min(a, p.x); b = Math.min(b, p.y); c = Math.max(c, p.x); d = Math.max(d, p.y); }
   view.x = (a + c) / 2; view.y = (b + d) / 2;
-  view.s = Math.max(2, Math.min(30, Math.min(W() / (c - a + 30), H() / (d - b + 30))));
+  const pad = Math.max(4, 0.25 * Math.max(c - a, d - b)); // small mechanisms fill the sheet too
+  view.s = Math.max(2, Math.min(60, Math.min(W() / (c - a + 2 * pad), H() / (d - b + 2 * pad))));
 }
 
 function nodeAt(sx, sy, skip = -1) {
   let best = -1, bd = 13;
-  model.nodes.forEach((p, i) => { if (i === skip) return; const [x, y] = toS(p.x, p.y); const d = Math.hypot(x - sx, y - sy) - (p.r || 0) * view.s * 0.5; if (d < bd) { bd = d; best = i; } });
+  model.nodes.forEach((p, i) => { if (i === skip || p.hide) return; const [x, y] = toS(p.x, p.y); const d = Math.hypot(x - sx, y - sy) - (p.r || 0) * view.s * 0.5; if (d < bd) { bd = d; best = i; } });
   return best;
 }
 function linkAt(sx, sy) {
   for (let k = model.links.length - 1; k >= 0; k--) {
-    const l = model.links[k]; if (l.hidden) continue;
+    const l = model.links[k]; if (l.hidden || LINK_TYPES[l.type].torsion) continue;
     for (let s = 1; s < l.path.length; s++) {
       const A = model.nodes[l.path[s - 1]], B = model.nodes[l.path[s]];
       const [ax, ay] = toS(A.x, A.y), [bx, by] = toS(B.x, B.y), dx = bx - ax, dy = by - ay;
@@ -188,7 +204,7 @@ cv.addEventListener('pointerdown', (e) => {
     } else {
       const lk = linkAt(sx, sy);
       const bd = lk ? null : bodyAt(sx, sy);
-      if (bd) { if (!e.shiftKey) sel.clear(); selLink = -1; bodyNodes(bd).forEach(([, j]) => sel.add(j)); startMove(sx, sy); }
+      if (bd) { if (!e.shiftKey) sel.clear(); selLink = -1; bodyNodes(bd).forEach(([, j]) => family(j).forEach((q) => sel.add(q))); startMove(sx, sy); }
       else if (lk) { if (!e.shiftKey) sel.clear(); selLink = lk.k; model.links[lk.k].path.forEach((j) => family(j).forEach((q) => sel.add(q))); startMove(sx, sy); }
       else { if (!e.shiftKey) { sel.clear(); selLink = -1; } drag = { kind: 'box', sx, sy, add: e.shiftKey }; }
     }
@@ -198,6 +214,7 @@ cv.addEventListener('pointerdown', (e) => {
   record();
   if (T === 'wheel' || T === 'gear') { const j = i >= 0 ? i : resolve(target(sx, sy)); drag = { kind: 'wheel', i: j, gear: T === 'gear', cur: [sx, sy] }; return; }
   if (T === 'belt') {
+    if (beltFrom >= 0 && i >= 0 && !model.nodes[i].wheel) { makeRack(beltFrom, i); beltFrom = -1; return; }
     const w = wheelAt(sx, sy); if (w < 0) { beltFrom = -1; return; }
     if (beltFrom >= 0 && beltFrom !== w) { model.belts.push({ a: beltFrom, b: w }); beltFrom = -1; } else beltFrom = w;
     return;
@@ -205,6 +222,8 @@ cv.addEventListener('pointerdown', (e) => {
   if (T === 'motor') { const w = wheelAt(sx, sy); if (w >= 0) { const q = model.nodes[w].wheel; q.motor = q.motor === 1 ? -1 : q.motor === -1 ? 0 : 1; } return; }
   if (T === 'erase') { if (i >= 0) removeNodes(new Set([i])); else { const lk = linkAt(sx, sy); if (lk) model.links.splice(lk.k, 1); } return; }
   if (T === 'node') { if (i < 0) resolve(target(sx, sy)); return; }
+  if (T === 'flex') { if (i >= 0) addBend(i); return; }
+  if (T === 'leaf') { const tg = target(sx, sy); drag = { kind: 'leaf', a: tg.kind === 'node' ? tg.i : -1, from: tg.kind === 'node' ? [model.nodes[tg.i].x, model.nodes[tg.i].y] : [tg.x ?? toW(sx, sy)[0], tg.y ?? toW(sx, sy)[1]], cur: [sx, sy] }; return; }
   if (T === 'pin' || T === 'roller' || T === 'rail') { const p = model.nodes[resolve(target(sx, sy))], was = p[T]; p.pin = p.roller = p.rail = false; p[T] = !was; return; }
   if (T === 'weight') { const p = model.nodes[resolve(target(sx, sy))]; p.mass = +((p.mass || 0) + 1).toFixed(2); return; }
   if (T === 'magnet') { const p = model.nodes[resolve(target(sx, sy))]; p.magnet = p.magnet === 1 ? -1 : p.magnet === -1 ? 0 : 1; return; }
@@ -268,6 +287,35 @@ function wheelAt(sx, sy) {
   return best;
 }
 let beltFrom = -1;
+// Rack and pinion: the joint slides along its track (or level, if it has none)
+// as the wheel turns. Which way depends on which side of the hub it sits.
+function makeRack(hub, j) {
+  const h = model.nodes[hub], p = model.nodes[j], a = (p.track ?? (p.rail ? 90 : 0)) * Math.PI / 180, u = [Math.cos(a), Math.sin(a)];
+  if (p.track == null && !p.roller && !p.rail) p.track = 0;
+  const nx = p.x - h.x - ((p.x - h.x) * u[0] + (p.y - h.y) * u[1]) * u[0], ny = p.y - h.y - ((p.x - h.x) * u[0] + (p.y - h.y) * u[1]) * u[1];
+  const sig = Math.sign(nx * u[1] - ny * u[0]) || 1;
+  (model.racks ||= []).push({ hub, rack: j, u: [+u[0].toFixed(6), +u[1].toFixed(6)], sig, d0: +((drawn[j][0] - drawn[hub][0]) * u[0] + (drawn[j][1] - drawn[hub][1]) * u[1]).toFixed(4) });
+}
+// A bend spring at joint i, between the first two members that meet there.
+function addBend(i) {
+  const arms = [];
+  for (const l of model.links) { if (l.hidden || LINK_TYPES[l.type].torsion || !l.path.includes(i)) continue; const k = l.path.indexOf(i), o = l.path[k > 0 ? k - 1 : k + 1]; if (o != null && !arms.includes(o)) arms.push(o); }
+  if (arms.length < 2) return false;
+  addLink('flex', [arms[0], i, arms[1]], { kt: LINK_TYPES.flex.kt });
+  return true;
+}
+const bendsAt = (i) => model.links.filter((l) => LINK_TYPES[l.type].torsion && !l.hidden && l.path[1] === i);
+// A flat spring's menu: the strip's thickness, width and material set its stiffness.
+function leafItems(id) {
+  const segs = model.links.filter((l) => l.type === 'leaf' && l.leaf === id); if (!segs.length) return [];
+  const L = segs.reduce((a, l) => a + linkLength(model, l, drawn), 0), s0 = segs[0], set = (k, v) => { for (const l of segs) l[k] = v; tuneLeaf(builder(), id); };
+  const ktip = (MATERIALS[s0.mat]?.E || 3.5e5) * (s0.w / 10) * (s0.t / 10) ** 3 / 4 / L ** 3; // 3EI/L³
+  return [{ hd: `Flat spring · ${L.toFixed(1)} cm · ${ktip.toFixed(2)} N/cm at the tip` },
+    { ic: 'leaf', t: `Thickness ${s0.t} mm…`, fn: async () => { const v = await ask('Thickness (mm)', s0.t); if (v !== null && +v > 0) set('t', +v); } },
+    { ic: 'leaf', t: `Width ${s0.w} mm…`, fn: async () => { const v = await ask('Width, into the screen (mm)', s0.w); if (v !== null && +v > 0) set('w', +v); } },
+    { ic: 'material', t: `${matLabel(s0.mat)}…`, fn: () => matItems(s0.mat, (m2) => set('mat', m2)) },
+    { ic: 'clear', t: 'Delete', k: 'Del', fn: () => removeNodes(new Set(model.nodes.map((p, i) => p.leaf === id ? i : -1).filter((i) => i >= 0))) }];
+}
 // Make a node a wheel; a gear that lands on another gear's rim meshes with it.
 function makeWheel(i, R, gear) {
   const p = model.nodes[i];
@@ -293,7 +341,7 @@ cv.addEventListener('pointermove', (e) => {
   const [sx, sy] = pos(e); hover = [sx, sy]; mods = { shift: e.shiftKey, alt: e.altKey };
   if (press && Math.hypot(sx - press.sx, sy - press.sy) > 6) { press.moved = true; clearTimeout(press.timer); }
   const [wx, wy] = toW(sx, sy); $('coords').textContent = `${wx.toFixed(1)}, ${wy.toFixed(1)}`;
-  const drawing = LINK_TYPES[tool] || ['body', 'node', 'pin', 'roller', 'rail', 'weight', 'magnet', 'force', 'wheel', 'gear'].includes(tool);
+  const drawing = LINK_TYPES[tool] || ['body', 'leaf', 'flex', 'node', 'pin', 'roller', 'rail', 'weight', 'magnet', 'force', 'wheel', 'gear'].includes(tool);
   hoverTg = drawing && editing() ? target(sx, sy, drag?.a ?? (ropePath ? ropePath[ropePath.length - 1] : -1)) : null;
   if (!drag) return;
   drag.cur = [sx, sy];
@@ -318,6 +366,16 @@ cv.addEventListener('pointerup', (e) => {
   } else if (drag?.kind === 'link') {
     const tg = target(sx, sy, drag.a);
     if (!(tg.kind === 'node' && tg.i === drag.a)) { const b = resolve(tg); if (b !== drag.a) addLink(drag.type, [drag.a, b]); }
+  } else if (drag?.kind === 'leaf') {
+    const tg = target(sx, sy), [x1, y1] = tg.kind === 'node' ? [model.nodes[tg.i].x, model.nodes[tg.i].y] : tg.kind === 'point' ? [tg.x, tg.y] : toW(sx, sy);
+    const [x0, y0] = drag.from;
+    if (Math.hypot(x1 - x0, y1 - y0) > 1.5) {
+      const root = drag.a >= 0 ? model.nodes[drag.a] : null, clamp = !root || !!root.pin;
+      const js = leaf(builder(), x0, y0, x1, y1, { clamp });
+      // drawn from or to a joint: that joint becomes the end of the strip
+      if (tg.kind === 'node') mergeNode(js[js.length - 1], tg.i);
+      if (root) mergeNode(js[0], drag.a);
+    }
   } else if (drag?.kind === 'force') {
     const p = model.nodes[drag.i], [x, y] = toW(sx, sy), fx = x - p.x, fy = y - p.y;
     p.force = Math.hypot(fx, fy) < 1 ? null : [+(fx * 2).toFixed(1), +(fy * 2).toFixed(1)];
@@ -333,7 +391,7 @@ cv.addEventListener('pointerleave', () => { hover = null; hoverTg = null; });
 cv.addEventListener('wheel', (e) => {
   e.preventDefault();
   const [sx, sy] = pos(e), [wx, wy] = toW(sx, sy);
-  view.s = Math.max(2, Math.min(40, view.s * Math.exp(-e.deltaY * 0.0015)));
+  view.s = Math.max(2, Math.min(120, view.s * Math.exp(-e.deltaY * 0.0015)));
   const [nx, ny] = toW(sx, sy); view.x += wx - nx; view.y += wy - ny;
 }, { passive: false });
 
@@ -375,7 +433,13 @@ function groupSel(on) {
 function nodeItems(i) {
   const p = model.nodes[i], set = (k) => () => { p.pin = p.roller = p.rail = false; if (k) p[k] = true; };
   const items = [];
+  if (p.body && p.on) return nodeItems(p.on.hub); // a cam's corner: the cam
   if (p.body) items.push(...bodyItems(p.body), { sep: 1 }, { hd: 'This corner' });
+  if (p.leaf) items.push(...leafItems(p.leaf), { sep: 1 }, { hd: 'This joint' });
+  for (const l of bendsAt(i)) items.push({ hd: `Bend spring · ${bendTorque(model, l).toFixed(1)} N·cm` },
+    { ic: 'flex', t: `Stiffness ${l.kt ?? LINK_TYPES.flex.kt} N·cm/rad…`, fn: async () => { const v = await ask('Torque per radian of bend (N·cm/rad)', l.kt ?? LINK_TYPES.flex.kt); if (v !== null && +v > 0) l.kt = +v; } },
+    { ic: 'flex', t: 'Relax at this angle', fn: () => { l.a0 = bendAngle(model, l); } },
+    { ic: 'clear', t: 'Remove bend spring', fn: () => { model.links.splice(model.links.indexOf(l), 1); } }, { sep: 1 });
   if (p.fig) {
     const f = model.figs[p.fig];
     items.push({ hd: 'SAM' },
@@ -387,13 +451,16 @@ function nodeItems(i) {
   }
   if (p.wheel) {
     const w = p.wheel;
-    items.push({ hd: w.gear ? 'Gear' : 'Wheel' },
+    items.push({ hd: w.cam ? 'Cam' : w.gear ? 'Gear' : 'Wheel' },
       { ic: 'motor', t: 'Motor clockwise', fn: () => { w.motor = 1; }, on: w.motor === 1 }, { ic: 'motor', t: 'Motor anticlockwise', fn: () => { w.motor = -1; }, on: w.motor === -1 },
       ...(w.motor ? [{ ic: 'motor', t: 'Motor off', fn: () => { w.motor = 0; } }, { ic: 'motor', t: 'Faster', fn: () => { w.rpm = (w.rpm ?? 60) * 1.5; } }, { ic: 'motor', t: 'Slower', fn: () => { w.rpm = (w.rpm ?? 60) / 1.5; } }] : []),
       { ic: 'wheel', t: w.fric ? 'Free bearing' : 'Stiff bearing', fn: () => { if (w.fric) delete w.fric; else w.fric = 20; } },
-      { ic: 'boulder', t: p.r ? 'Pass-through disc' : 'Solid disc (rolls)', fn: () => { p.r = p.r ? 0 : w.R; } },
+      { ic: 'ratchet', t: 'Ratchet: clockwise only', on: w.ratchet === 1, fn: () => { w.ratchet = w.ratchet === 1 ? 0 : 1; } },
+      { ic: 'ratchet', t: 'Ratchet: anticlockwise only', on: w.ratchet === -1, fn: () => { w.ratchet = w.ratchet === -1 ? 0 : -1; } },
+      ...(model.racks || []).filter((g) => g.hub === i).map((g) => ({ ic: 'belt', t: g.oneWay ? 'Rack drives both ways' : 'Rack drives one way (pawl)', fn: () => { g.oneWay = g.oneWay ? 0 : 1; } })),
+      ...(w.cam ? [] : [{ ic: 'boulder', t: p.r ? 'Pass-through disc' : 'Solid disc (rolls)', fn: () => { p.r = p.r ? 0 : w.R; } }]),
       ...(p.r ? [matItem(p)] : []),
-      { ic: 'node', t: 'Remove wheel', fn: () => { delete p.wheel; p.r = 0; model.nodes.forEach((q) => { if (q.on?.hub === i) delete q.on; }); for (const k of ['meshes', 'belts']) model[k] = model[k].filter((g) => g.a !== i && g.b !== i); reprep(); } },
+      ...(w.cam ? [] : [{ ic: 'node', t: 'Remove wheel', fn: () => { delete p.wheel; p.r = 0; model.nodes.forEach((q) => { if (q.on?.hub === i) delete q.on; }); for (const k of ['meshes', 'belts']) model[k] = model[k].filter((g) => g.a !== i && g.b !== i); model.racks = (model.racks || []).filter((g) => g.hub !== i); reprep(); } }]),
       { sep: 1 });
   }
   items.push({ hd: 'Joint' },
@@ -421,6 +488,7 @@ function matItems(cur, pick, groundOnly) {
 const matLabel = (k) => MATERIALS[k]?.label || k;
 function linkItems(k) {
   if (model.links[k].body) return bodyItems(model.links[k].body);
+  if (model.links[k].leaf) return leafItems(model.links[k].leaf);
   const l = model.links[k], conv = (t) => () => { l.type = t; if (t !== 'rope' && t !== 'cable' && l.path.length > 2) l.path = [l.path[0], l.path[l.path.length - 1]]; l.rest = restOf(l); delete l.k; };
   return [{ hd: LINK_TYPES[l.type].label },
     ...Object.keys(LINK_TYPES).filter((t) => t !== l.type && !LINK_TYPES[t].noTool).map((t) => ({ ic: t, t: `→ ${LINK_TYPES[t].label}`, fn: conv(t) })),
@@ -488,7 +556,7 @@ function placePerson(x, y) {
 function openMenu(cx, cy, sx, sy) {
   const i = nodeAt(sx, sy), lk = i < 0 ? linkAt(sx, sy) : null, bd = i < 0 && !lk ? bodyAt(sx, sy) : null;
   let items;
-  if (bd) { sel.clear(); bodyNodes(bd).forEach(([, j]) => sel.add(j)); items = bodyItems(bd); }
+  if (bd) { sel.clear(); bodyNodes(bd).forEach(([, j]) => family(j).forEach((q) => sel.add(q))); const c = bodyNodes(bd)[0][0]; items = c.on ? nodeItems(c.on.hub) : bodyItems(bd); }
   else if (i >= 0) {
     if (!sel.has(i)) { sel.clear(); family(i).forEach((j) => sel.add(j)); }
     items = sel.size > 1 && !model.nodes[i].fig ? selItems() : [...nodeItems(i), ...(model.nodes[i].fig ? [{ sep: 1 }, { ic: 'clear', t: 'Delete', fn: () => removeNodes(new Set([i])) }] :
@@ -624,6 +692,17 @@ function stock(T, a, b, tint, ghost) {
   if (T.hollow) { ctx.strokeStyle = tint || T.color; ctx.setLineDash([2, 3]); ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b); ctx.stroke(); }
   ctx.restore();
 }
+// A bend spring: a coiled arc in the angle at its hinge, with the torque it holds.
+function drawBend(l) {
+  const [A, B, C] = l.path.map((j) => model.nodes[j]), [x, y] = toS(B.x, B.y), r = Math.max(7, view.s * 0.9);
+  const a1 = Math.atan2(A.y - B.y, A.x - B.x), a2 = Math.atan2(C.y - B.y, C.x - B.x);
+  let d = a2 - a1; if (d > Math.PI) d -= 2 * Math.PI; if (d < -Math.PI) d += 2 * Math.PI;
+  ctx.strokeStyle = LINK_TYPES.flex.color; ctx.lineWidth = 1.5; ctx.beginPath();
+  for (let k = 0; k <= 24; k++) { const t = k / 24, a = a1 + d * t, rr = r + Math.sin(t * Math.PI * 6) * 1.6; ctx.lineTo(x + rr * Math.cos(a), y + rr * Math.sin(a)); }
+  ctx.stroke();
+  const T = bendTorque(model, l);
+  if (showForces && Math.abs(T) > 0.05) { const a = a1 + d / 2; label(x + (r + 12) * Math.cos(a), y + (r + 12) * Math.sin(a), `${Math.abs(T).toFixed(1)} N·cm`, LINK_TYPES.flex.color); }
+}
 function zigzag(ax, ay, bx, by) {
   const d = Math.hypot(bx - ax, by - ay) || 1, n = Math.max(4, Math.floor(d / 7)), ux = (bx - ax) / d, uy = (by - ay) / d;
   ctx.beginPath(); ctx.moveTo(ax, ay);
@@ -693,6 +772,9 @@ function drawProp(p) {
 }
 function supportGlyph(p, x, y) {
   ctx.strokeStyle = COL.ink; ctx.lineWidth = 1.2;
+  if (p.pin && p.leaf) { // built in: a clamp block
+    ctx.strokeRect(x - 5, y - 6, 6, 12); ctx.beginPath(); for (let k = -6; k < 6; k += 3) { ctx.moveTo(x - 5, y + k + 3); ctx.lineTo(x - 2, y + k); } ctx.stroke(); return;
+  }
   if (p.pin) {
     ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - 8, y + 12); ctx.lineTo(x + 8, y + 12); ctx.closePath(); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(x - 11, y + 12); ctx.lineTo(x + 11, y + 12); for (let k = -10; k <= 8; k += 4) { ctx.moveTo(x + k, y + 16); ctx.lineTo(x + k + 3, y + 12); } ctx.stroke();
@@ -724,7 +806,15 @@ function ropePoints(l) {
 function drawWheel(p) {
   const w = p.wheel, [x, y] = toS(p.x, p.y), R = w.R * view.s;
   ctx.lineWidth = 1.5; ctx.strokeStyle = COL.ink; ctx.fillStyle = 'rgba(22,57,95,.75)';
-  if (w.gear) {
+  if (w.ratchet) { // a pawl on the rim, pointing the way it lets the wheel go
+    const a = -Math.PI / 2, ex = x + Math.cos(a) * (R + 2), ey = y + Math.sin(a) * (R + 2), d = w.ratchet;
+    ctx.strokeStyle = '#ff8c42'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(ex - d * 10, ey - 7); ctx.lineTo(ex, ey); ctx.lineTo(ex - d * 2, ey - 8); ctx.stroke();
+    ctx.beginPath(); ctx.arc(ex - d * 10, ey - 7, 2, 0, 7); ctx.stroke(); ctx.strokeStyle = COL.ink;
+  }
+  if (w.cam) { // the outline is drawn as a solid; here just the shaft
+    ctx.beginPath(); ctx.arc(x, y, Math.max(3, 0.25 * view.s), 0, 7); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(w.ang) * Math.max(3, 0.25 * view.s), y + Math.sin(w.ang) * Math.max(3, 0.25 * view.s)); ctx.stroke();
+  } else if (w.gear) {
     const n = Math.max(8, Math.round(2 * Math.PI * w.R / 1.3)), a0 = w.ang, h = Math.min(0.6, w.R * 0.15) * view.s;
     ctx.beginPath();
     for (let k = 0; k < n * 4; k++) { const a = a0 + k * Math.PI / (2 * n), r = (k % 4 < 2 ? R + h : R - h); ctx.lineTo(x + r * Math.cos(a), y + r * Math.sin(a)); }
@@ -735,7 +825,7 @@ function drawWheel(p) {
     if (R > 6) { ctx.beginPath(); ctx.arc(x, y, R - 2.5, 0, 7); ctx.lineWidth = 0.8; ctx.stroke(); }
   }
   ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(220,236,255,.6)'; ctx.beginPath();
-  const sp = w.gear ? 4 : R > 12 ? 6 : 3;
+  const sp = w.cam ? 0 : w.gear ? 4 : R > 12 ? 6 : 3;
   for (let k = 0; k < sp; k++) { const a = w.ang + k * 2 * Math.PI / sp; ctx.moveTo(x + Math.cos(a) * 3, y + Math.sin(a) * 3); ctx.lineTo(x + Math.cos(a) * (R - 3), y + Math.sin(a) * (R - 3)); }
   ctx.stroke();
   if (w.motor) { // motor: an arc arrow round the hub
@@ -744,6 +834,21 @@ function drawWheel(p) {
     const ex = x + r * Math.cos(a2), ey = y + r * Math.sin(a2), tx = -Math.sin(a2) * w.motor, ty = Math.cos(a2) * w.motor;
     ctx.fillStyle = COL.push; ctx.beginPath(); ctx.moveTo(ex + tx * 5, ey + ty * 5); ctx.lineTo(ex - ty * 3.5, ey + tx * 3.5); ctx.lineTo(ex + ty * 3.5, ey - tx * 3.5); ctx.fill();
   }
+}
+// A rack: a toothed bar through its joint, along the way it slides, on the pinion's pitch line.
+function drawRack(g) {
+  const H = model.nodes[g.hub], P = model.nodes[g.rack]; if (!H?.wheel || !P) return;
+  const [ux, uy] = g.u, R = g.R ?? H.wheel.R, half = Math.max(3, R * 1.6), nx = -uy, ny = ux;
+  const off = ((P.x - H.x) * nx + (P.y - H.y) * ny) > 0 ? 1 : -1, tooth = 0.35;
+  ctx.strokeStyle = '#c9d1d9'; ctx.fillStyle = 'rgba(22,57,95,.75)'; ctx.lineWidth = 1.2; ctx.beginPath();
+  const n = Math.round(2 * half / 0.65);
+  for (let k = 0; k <= n; k++) {
+    const t = -half + 2 * half * k / n, h = k % 2 ? 0 : -tooth * off;
+    ctx.lineTo(...toS(P.x + ux * t + nx * h, P.y + uy * t + ny * h));
+  }
+  for (let k = n; k >= 0; k--) { const t = -half + 2 * half * k / n; ctx.lineTo(...toS(P.x + ux * t + nx * off * 0.7, P.y + uy * t + ny * off * 0.7)); }
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+  if (g.oneWay) { const [x, y] = toS(P.x, P.y); label(x, y + off * 14, 'pawl', COL.muted); }
 }
 function drawBelt(g) {
   const A = model.nodes[g.a], B = model.nodes[g.b]; if (!A?.wheel || !B?.wheel) return;
@@ -754,12 +859,21 @@ function drawBelt(g) {
   ctx.stroke();
 }
 
+// Fixed scenery: a pin whose members all end on pins too (walls, frames, chutes).
+// It carries nothing worth reading, so it draws as a plain anchor with no reaction.
+function sceneryPins() {
+  const out = new Set(), bad = new Set();
+  for (const l of model.links) { if (l.hidden || LINK_TYPES[l.type].torsion) continue; const allPinned = l.path.every((j) => model.nodes[j].pin); for (const j of l.path) (allPinned ? out : bad).add(j); }
+  for (const j of bad) out.delete(j);
+  return out;
+}
 function draw() {
-  const w = W(), h = H();
+  const w = W(), h = H(), scenery = sceneryPins();
   ctx.clearRect(0, 0, w, h);
   grid(w, h); drawGround(w);
   for (const p of model.nodes) if (p.wheel && !p.shape) drawWheel(p);
   for (const g of model.belts || []) drawBelt(g);
+  for (const g of model.racks || []) drawRack(g);
   drawTraces();
   const polys = {}; // solids: fill each outline in its material
   for (const l of model.links) if (l.type === 'hull' && !l.hidden) (polys[l.body] ||= []).push(l.path[0]);
@@ -770,6 +884,8 @@ function draw() {
 
   model.links.forEach((l, k) => {
     if (l.hidden || l.bone) return;
+    if (LINK_TYPES[l.type].torsion) { drawBend(l); return; }
+    if (LINK_TYPES[l.type].leafy) { stock({ ...LINK_TYPES.leaf, thick: Math.max(0.05, (l.t || 1.2) / 10), color: MATERIALS[l.mat]?.color || LINK_TYPES.leaf.color }, toS(model.nodes[l.path[0]].x, model.nodes[l.path[0]].y), toS(model.nodes[l.path[1]].x, model.nodes[l.path[1]].y)); return; }
     const T0 = LINK_TYPES[l.type], T = l.mat && l.mat !== T0.mat ? { ...T0, color: MATERIALS[l.mat].color } : T0, F = linkForce(model, l);
     const showF = showForces && !l.body; // a solid's edges are internal; its contacts tell the story
     const col = (showF && forceColor(F)) || T.color;
@@ -807,13 +923,16 @@ function draw() {
 
   model.nodes.forEach((p, i) => {
     const [x, y] = toS(p.x, p.y);
+    if (p.hide) return;
     if (p.shape) { drawProp(p); }
+    else if (p.leaf && !p.pin && !p.magnet && !p.mass) { if (sel.has(i)) { ctx.fillStyle = COL.ink; ctx.beginPath(); ctx.arc(x, y, 1.5, 0, 7); ctx.fill(); } }
     else if (p.body) { if (!p.core) { supportGlyph(p, x, y); ctx.fillStyle = COL.ink; ctx.beginPath(); ctx.arc(x, y, 1.5, 0, 7); ctx.fill(); } }
+    else if (scenery.has(i) && !p.magnet && !p.force) { ctx.fillStyle = COL.muted; ctx.fillRect(x - 2, y - 2, 4, 4); }
     else if (!p.fig) {
       supportGlyph(p, x, y);
       if (p.magnet) { ctx.fillStyle = p.magnet > 0 ? '#e5534b' : '#4f8fe8'; ctx.fillRect(x - 7, y - 5, 14, 10);
         ctx.fillStyle = '#fff'; ctx.font = '9px "Silkscreen", monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(p.magnet > 0 ? 'N' : 'S', x, y + 0.5); }
-      if (p.mass) {
+      if (p.mass && !p.wheel) {
         const s = 8 + Math.min(12, Math.sqrt(p.mass) * 3.5);
         ctx.strokeStyle = COL.muted; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, y + 8); ctx.stroke();
         ctx.fillStyle = '#16395f'; ctx.strokeStyle = COL.ink; ctx.fillRect(x - s / 2, y + 8, s, s); ctx.strokeRect(x - s / 2, y + 8, s, s);
@@ -826,7 +945,7 @@ function draw() {
       const [ex, ey] = toS(p.x + p.force[0] / 2, p.y + p.force[1] / 2); arrow(x, y, ex, ey, COL.push, 1.5);
       if (showForces) label(ex, ey - 10, `${Math.hypot(...p.force).toFixed(1)}`, COL.push);
     }
-    if (showForces && (p.pin || p.roller || p.rail)) {
+    if (showForces && (p.pin || p.roller || p.rail) && !scenery.has(i)) {
       const R = Math.hypot(p.rx || 0, p.ry || 0);
       if (R > 0.05) { const sc = Math.min(55, 10 + R * 0.35) / R; arrow(x - p.rx * sc, y - p.ry * sc, x, y, COL.react, 1.5); label(x - p.rx * sc, y - p.ry * sc + (p.ry > 0 ? -9 : 9), R.toFixed(1), COL.react); }
     }
@@ -848,6 +967,8 @@ function draw() {
   const tgPt = () => hoverTg ? (hoverTg.kind === 'node' ? toS(model.nodes[hoverTg.i].x, model.nodes[hoverTg.i].y) : toS(hoverTg.x, hoverTg.y)) : drag.cur;
   if (drag?.kind === 'link') { const p = model.nodes[drag.a]; ctx.strokeStyle = LINK_TYPES[drag.type].color; ctx.lineWidth = 1.5; ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.moveTo(...toS(p.x, p.y)); ctx.lineTo(...tgPt()); ctx.stroke(); ctx.setLineDash([]);
     const [ax, ay] = toS(p.x, p.y), [bx, by] = tgPt(); label((ax + bx) / 2, (ay + by) / 2 - 10, `${(Math.hypot(bx - ax, by - ay) / view.s).toFixed(1)} cm`, COL.muted); }
+  if (drag?.kind === 'leaf') { const [ax, ay] = toS(...drag.from), [bx, by] = tgPt(); ctx.strokeStyle = LINK_TYPES.leaf.color; ctx.lineWidth = 3; ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke(); ctx.setLineDash([]);
+    label((ax + bx) / 2, (ay + by) / 2 - 10, `${(Math.hypot(bx - ax, by - ay) / view.s).toFixed(1)} cm`, COL.muted); }
   if (drag?.kind === 'force') { const p = model.nodes[drag.i], [ax, ay] = toS(p.x, p.y); arrow(ax, ay, ...drag.cur, COL.push); const [x, y] = toW(...drag.cur); label(drag.cur[0], drag.cur[1] - 12, `${(Math.hypot(x - p.x, y - p.y) * 2).toFixed(1)} N`, COL.push); }
   if (drag?.kind === 'box') { ctx.strokeStyle = COL.sel; ctx.lineWidth = 1; ctx.setLineDash([4, 3]); ctx.strokeRect(drag.sx, drag.sy, drag.cur ? drag.cur[0] - drag.sx : 0, drag.cur ? drag.cur[1] - drag.sy : 0); ctx.setLineDash([]); }
   if (bodyPts) {
@@ -882,7 +1003,7 @@ function drawTraces() {
     const top = t.pts.reduce((a, q) => q[1] < a[1] ? q : a), [tx, ty] = toS(...top);
     ctx.fillStyle = '#ffd166'; ctx.beginPath(); ctx.arc(tx, ty, 2.5, 0, 7); ctx.fill();
     const end = t.pts[t.pts.length - 1], [ex, ey] = toS(...end);
-    const share = E0 > 0 ? ` · ${(100 * t.kemax / E0).toFixed(1)}% of ${fmtJ(E0)}` : '';
+    const share = E0 > 1e-4 ? ` · ${(100 * t.kemax / E0).toFixed(1)}% of ${fmtJ(E0)}` : '';
     const txt = `${(t.vmax / 100).toFixed(2)} m/s · ↔ ${fmtL(t.land ?? end[0] - t.x0)}${t.land != null ? ' landed' : ''} · ↑ ${fmtL(t.y0 - t.ymin)}${share}`;
     ctx.font = '10px "Space Mono", monospace'; const tw = ctx.measureText(txt).width;
     label(Math.max(tw / 2 + 4, Math.min(cv.clientWidth - tw / 2 - 4, ex)), ey - 12, txt, '#ffd166');
@@ -935,12 +1056,17 @@ function syncChrome() {
   $('groundBtn').classList.toggle('on', model.ground != null);
   for (const id of ['save', 'open', 'pasteJson', 'clear', 'unload', 'libBtn', 'undoBtn', 'redoBtn']) $(id).disabled = playing;
 }
+// Let a freshly opened machine find its loaded shape before it's shown (a cocked spring, a dropped candy).
+function settle(ms = 250) {
+  const t0 = performance.now(), dt = stableDt(model, 1);
+  while (performance.now() - t0 < ms) for (let i = 0; i < 200; i++) step(model, dt, { gravity, damping: 0.9 });
+}
 function save() { localStorage.setItem(STORE, JSON.stringify(serialize())); flash('save'); }
 function flash(id) { const b = $(id); b.classList.add('on'); setTimeout(() => b.classList.remove('on'), 400); }
 function openLib() {
   const el = $('lib'), groups = [...new Set(PRESETS.map((p) => p.group))];
   el.innerHTML = groups.map((g) => `<div class="hd">${g}</div><div class="grid">${PRESETS.filter((p) => p.group === g).map((p) => `<button data-p="${p.id}">${p.name}</button>`).join('')}</div>`).join('');
-  el.onclick = (e) => { const b = e.target.closest('[data-p]'); if (!b) return; const p = PRESETS.find((x) => x.id === b.dataset.p); record(); load(p.make ? p.make() : p); fit(); hideMenus(); };
+  el.onclick = (e) => { const b = e.target.closest('[data-p]'); if (!b) return; const p = PRESETS.find((x) => x.id === b.dataset.p); record(); load(p.make ? p.make() : p); settle(); fit(); hideMenus(); };
   const r = $('libBtn').getBoundingClientRect(); showPop(el, r.right - 280, r.bottom + 4);
 }
 

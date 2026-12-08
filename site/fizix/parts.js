@@ -42,6 +42,13 @@ export const LINK_TYPES = {
   limit:   { label: 'Stop',    k: 4000, stop: true, color: '#ff8c42', width: 1.2, dash: [2, 4] },
   // The edges of a solid body (see solid()). half: collision half-thickness, cm.
   hull:    { label: 'Body edge', k: 2000, rigid: true, color: '#c9b8ff', width: 1.5, half: 0.05, mat: 'pla', noTool: true },
+  // A printed flat spring, built by leaf(): short stiff segments that collide,
+  // with a bend spring at every joint between them. Drawn to its thickness.
+  leaf:    { label: 'Flat spring', k: 2000, rigid: true, color: '#ff9fd2', width: 2, mat: 'pla', leafy: true, noTool: true },
+  // A bend spring (torsion): path [arm, hinge, arm]. Resists the angle at the
+  // hinge changing from its drawn angle; kt in N·cm per radian. Living hinges,
+  // torsion springs, and the joints inside a flat spring.
+  flex:    { label: 'Bend spring', kt: 5, torsion: true, color: '#9cf0a8', width: 1.5, noTool: true },
 };
 LINK_TYPES.rod.rigid = true;
 
@@ -64,6 +71,8 @@ export const TOOLS = [
     { id: 'band', tip: 'Rubber band\nTap pegs in order; middle ones are pulleys.\nReal rubber curve. Right-click: size, loops.\nRest length is the band\'s own, so where you anchor it sets the pre-stretch.' },
     { id: 'elastic', key: 'e', tip: 'Elastic · E\nStretchy, pulls only.' },
     { id: 'spring', key: 's', tip: 'Spring · S\nPushes and pulls.' },
+    { id: 'leaf', tip: 'Flat spring\nDrag from the root to the tip. A printed strip that bends:\ncantilever snaps, spoon catapults, flexure arms.\nThe root is clamped if it lands on a pin. Right-click: thickness, width, material.' },
+    { id: 'flex', tip: 'Bend spring\nTap a joint with two members: it resists that angle changing.\nLiving hinges, torsion springs, return springs on levers.' },
     { id: 'limit', tip: 'Stop\nA limit, not a member: slack until pulled past its drawn length.\nRight-click to set a shortest length too, for a hinge that swings between two stops.' },
     { id: 'body', tip: 'Solid\nTap corners, tap the first again (or Enter) to close.\nA rigid shape that tumbles, stacks and snags: a bolt, a candy, a gate.\nMass from its area, 1 cm deep, in its material. Right-click to change.' },
   ],
@@ -80,7 +89,7 @@ export const TOOLS = [
   [
     { id: 'wheel', key: 'q', tip: 'Wheel · Q\nDrag out the radius. Tap a joint to make it a hub.\nPinned: an axle. Free: it rolls. Draw onto the disc for a crank point.' },
     { id: 'gear', key: 'j', tip: 'Gear · J\nDrag out the radius. Touching gears mesh by themselves.' },
-    { id: 'belt', key: 't', tip: 'Belt · T\nTap two wheels. Same direction, ratio by radius.' },
+    { id: 'belt', key: 't', tip: 'Belt or rack · T\nTap two wheels: a belt, same direction, ratio by radius.\nTap a wheel, then a sliding joint: rack and pinion.' },
     { id: 'motor', key: 'y', tip: 'Motor · Y\nTap a wheel: clockwise, anticlockwise, off.' },
   ],
   [
@@ -92,7 +101,7 @@ export const TOOLS = [
 
 // ---------- Builders ----------
 function model(ground = null, groundMat) {
-  const m = { nodes: [], links: [], ground, figs: {}, meshes: [], belts: [], ...(groundMat ? { groundMat } : {}) };
+  const m = { nodes: [], links: [], ground, figs: {}, meshes: [], belts: [], racks: [], ...(groundMat ? { groundMat } : {}) };
   m.n = (x, y, o = {}) => (m.nodes.push({ x, y, ...o }), m.nodes.length - 1);
   m.l = (type, path, o = {}) => (m.links.push({ type, path, ...o }), m.links[m.links.length - 1]);
   return m;
@@ -160,6 +169,57 @@ export const SHAPES = {
 };
 const at = (pts, x, y, deg = 0) => { const a = deg * Math.PI / 180; return pts.map(([u, w]) => [x + u * Math.cos(a) - w * Math.sin(a), y + u * Math.sin(a) + w * Math.cos(a)]); };
 
+// A flat spring from (x0, y0) to (x1, y1): a strip t mm thick, w mm wide,
+// cut into segments about ds cm long. Each joint gets a bend spring of
+// E·I / ds (I = w t³ / 12), so it bends like the real strip. clamp: the root
+// is built in (pinned and held at its angle). Returns the joint indexes, root first.
+export function leaf(m, x0, y0, x1, y1, o = {}) {
+  const { t = 1.2, w = 10, mat = 'pla', clamp = true, ds = 1.2 } = o;
+  let k = 0; while (m.nodes.some((p) => p.leaf === 'lf' + k)) k++;
+  const id = 'lf' + k, L = Math.hypot(x1 - x0, y1 - y0), n = Math.max(2, Math.round(L / ds)), js = [];
+  for (let i = 0; i <= n; i++) js.push(m.n(x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n, { leaf: id, group: id, ...(i === 0 && clamp ? { pin: true } : {}) }));
+  for (let i = 1; i <= n; i++) m.l('leaf', [js[i - 1], js[i]], { leaf: id, t, w, mat, half: t / 20 });
+  for (let i = 1; i < n; i++) m.l('flex', [js[i - 1], js[i], js[i + 1]], { leaf: id, hidden: true });
+  if (clamp) { const g = m.n(x0 - (x1 - x0) / n, y0 - (y1 - y0) / n, { leaf: id, group: id, pin: true, hide: true }); m.l('flex', [g, js[0], js[1]], { leaf: id, hidden: true }); }
+  tuneLeaf(m, id);
+  return js;
+}
+// Masses and stiffnesses of a flat spring from its t, w and material.
+export function tuneLeaf(m, id) {
+  const segs = m.links.filter((l) => l.leaf === id && l.type === 'leaf'); if (!segs.length) return;
+  const { t, w, mat } = segs[0], M = MATERIALS[mat] || MATERIALS.pla, tc = t / 10, wc = w / 10;
+  const len = (l) => Math.hypot(m.nodes[l.path[1]].x - m.nodes[l.path[0]].x, m.nodes[l.path[1]].y - m.nodes[l.path[0]].y);
+  const ds = segs.reduce((a, l) => a + len(l), 0) / segs.length, kg = Math.max(1e-5, tc * wc * ds * M.rho / 1000);
+  for (const p of m.nodes) if (p.leaf === id && !p.hide) p.kg = +kg.toFixed(7);
+  const K = Math.min(BODY_K, KMASS * kg);
+  for (const l of segs) { l.k = +(K * len(l) / 10).toFixed(3); l.half = tc / 2; }
+  // hinges sit at the joints, not mid-segment: stiffen them so a tip load bends the strip by F L³ / 3EI
+  const n = segs.length, kt = +(M.E * wc * tc ** 3 / 12 / ds * (n + 1) * (2 * n + 1) / (2 * n * n)).toFixed(4);
+  for (const l of m.links) if (l.leaf === id && l.type === 'flex') l.kt = kt;
+}
+// A cam: a solid outline (absolute points) fixed to a hub at (x, y) that
+// turns on a pin. Its corners ride the hub like crank points, so it is exactly
+// rigid and anything it pushes turns it back. Motor it from the hub's menu.
+export function cam(m, x, y, pts, o = {}) {
+  const { mass = 0.02, mat = 'pla', ...rest } = o;
+  const R = Math.max(...pts.map(([u, v]) => Math.hypot(u - x, v - y)));
+  const hub = wheel(m, x, y, +R.toFixed(2), { pin: true, mass, solid: false, ...rest });
+  m.nodes[hub].wheel.cam = true;
+  let k = 0; while (m.nodes.some((p) => p.body === 'b' + k)) k++;
+  const id = 'b' + k;
+  m.nodes[hub].group = id;
+  const v = pts.map(([u, w]) => m.n(u, w, { body: id, group: id, mat, on: { hub, rr: Math.hypot(u - x, w - y), phi: Math.atan2(w - y, u - x) } }));
+  v.forEach((a, i) => m.l('hull', [a, v[(i + 1) % v.length]], { body: id, k: 1, ...(mat !== 'pla' ? { mat } : {}) }));
+  return { hub, corners: v, id };
+}
+// Rack and pinion between a wheel hub and a joint sliding on a track (degrees).
+// R: pitch radius if not the wheel's own. oneWay: a pawl drive (forward strokes only).
+export function rack(m, hub, j, o = {}) {
+  const h = m.nodes[hub], p = m.nodes[j], a = (p.track ?? (p.rail ? 90 : 0)) * Math.PI / 180, u = [Math.cos(a), Math.sin(a)];
+  const along = (p.x - h.x) * u[0] + (p.y - h.y) * u[1], nx = p.x - h.x - along * u[0], ny = p.y - h.y - along * u[1];
+  const g = { hub, rack: j, u: [+u[0].toFixed(6), +u[1].toFixed(6)], sig: Math.sign(nx * u[1] - ny * u[0]) || 1, d0: +along.toFixed(4), ...o };
+  (m.racks ||= []).push(g); return g;
+}
 // A wheel on a hub node. solid: it collides and rolls; gears and pulleys don't.
 export function wheel(m, x, y, R, o = {}) {
   const { gear = false, solid = !gear && !o.pin, mass = 1, motor = 0, rpm, tmax, fric, ...rest } = o;
@@ -314,6 +374,109 @@ export const PRESETS = [
     m.l('limit', [tip, hold], { max: 2 * 12 * Math.sin(Math.PI / 6) });
     m.l('rod', [g.corners[2], m.n(12, -16, { pin: true })], { latch: true });
     solid(m, at(SHAPES.box(1.6, 0.9), 8, -20.6), { kg: 0.0007 });
+    return m; } },
+  { group: 'Mechanisms', id: 'cantilever-leaf', name: 'Flat spring, tip load', make() {
+    // A 10 cm PLA strip, 1.5 × 10 mm, built in at the left, 20 g on the tip:
+    // theory says it dips F L³ / 3EI = 0.196 × 1000 / (3 × 98.4) = 0.66 cm.
+    const m = model(); const js = leaf(m, -5, 0, 5, 0, { t: 1.5, w: 10 });
+    m.nodes[js[js.length - 1]].kg = 0.02; return m; } },
+  { group: 'Mechanisms', id: 'rackpinion', name: 'Rack and pinion lift', make() {
+    // A motor turns a 1.5 cm pinion; the rack rides a vertical rail and lifts 200 g.
+    const m = model();
+    const pin = wheel(m, 0, 0, 1.5, { pin: true, gear: true, mass: 0.1, motor: -1, rpm: 15, tmax: 200 });
+    const r = m.n(1.5, 0, { rail: true, kg: 0.01 }), load = m.n(1.5, 8, { mass: 0.2 });
+    m.l('rod', [r, load]); m.nodes[load].rail = true;
+    rack(m, pin, r); return m; } },
+  { group: 'Mechanisms', id: 'camfollow', name: 'Cam and follower', make() {
+    // An egg cam on a motor lifts a spring-loaded follower 1.5 cm once a turn.
+    const m = model();
+    const pts = Array.from({ length: 16 }, (_, i) => { const a = i / 16 * 2 * Math.PI, r = 2 + 1.5 * Math.max(0, Math.cos(a + Math.PI / 2)) ** 2; return [r * Math.cos(a), r * Math.sin(a)]; });
+    const c = cam(m, 0, 0, pts, { kg: 0.01, motor: 1, rpm: 30, tmax: 100 });
+    const f = m.n(0, -3.8, { rail: true, r: 0.3, kg: 0.005, mat: 'pla', trace: true }), top = m.n(0, -12, { pin: true });
+    m.l('spring', [f, top], { k: 0.5, rest: 10 }); // squeezed 1.8 cm: it presses the follower onto the cam
+    return m; } },
+  { group: 'Mechanisms', id: 'ratchetdrop', name: 'Ratchet holds a load', make() {
+    // A drum with a pawl: the weight can't unwind it. Turn the pawl off from the drum's menu and it falls.
+    const m = model();
+    const d = wheel(m, 0, 0, 2, { pin: true, mass: 0.2 }); m.nodes[d].wheel.ratchet = 1;
+    const load = m.n(2, 15, { mass: 0.5 }); m.l('rope', [d, load], { endSgn: [1, 1] });
+    return m; } },
+  { group: 'Off the print bed', id: 'spoon', name: 'Spoon catapult', make() {
+    // Lid module from Doo(dle)dad: a PLA strip, 1.6 × 12 mm and 9.6 cm long, built into the lid,
+    // with a cup on the tip. A catch holds it pulled down 2.5 cm; at 0.3 s (or Fire) it flicks a Pez.
+    const m = model(0);
+    const lid0 = m.n(-3, -1.5, { pin: true }), lid1 = m.n(12, -1.5, { pin: true }); m.l('board', [lid0, lid1], { mat: 'pla' });
+    // the arm points back over the lid so the throw goes forward, to the right
+    const ang = -160 * Math.PI / 180, L = 9.6, x0 = 9, y0 = -2.5, ux = Math.cos(ang), uy = Math.sin(ang), nx = -uy, ny = ux; // n: up off the strip
+    const js = leaf(m, x0, y0, x0 + L * ux, y0 + L * uy, { t: 1.6, w: 12, ds: 1.2 });
+    const n = js.length - 1, tip = js[n], P = (j) => m.nodes[j];
+    m.l('rod', [js[n - 2], tip], { hidden: true, ghost: true }); // the cup end doesn't bend
+    const lipF = m.n(P(tip).x + nx * 0.9, P(tip).y + ny * 0.9, { group: P(tip).group, kg: 0.0003 }), lipB = m.n(P(js[n - 2]).x + nx * 0.6, P(js[n - 2]).y + ny * 0.6, { group: P(tip).group, kg: 0.0003 });
+    m.l('spar', [tip, lipF], { mat: 'pla', half: 0.1 }); m.l('rod', [js[n - 1], lipF], { hidden: true, ghost: true });
+    m.l('spar', [js[n - 2], lipB], { mat: 'pla', half: 0.1 }); m.l('rod', [js[n - 1], lipB], { hidden: true, ghost: true });
+    const c = [P(js[n - 1]).x + nx * 0.6, P(js[n - 1]).y + ny * 0.6];
+    const pez = solid(m, at(SHAPES.box(1.6, 0.9), c[0], c[1], ang * 180 / Math.PI), { kg: 0.0007 });
+    m.nodes[pez.corners[0]].trace = true; m.nodes[pez.corners[0]].cd = 1.05;
+    const hook = m.n(P(tip).x, P(tip).y + 3.2, { pin: true });
+    m.l('rod', [tip, hook], { latch: true, rest: 0.7, k: 2 }); // a short, soft catch: it pulls the tip down to it
+    return m; } },
+  { group: 'Off the print bed', id: 'magblock', name: 'Magnetic catapult block', make() {
+    // Test block: a carriage on a 25° track with a magnet facing a like pole behind it.
+    // Pulled back (the tab) and held by a click lock; at 0.3 s (or Fire) the magnets
+    // throw it 4 cm up the track into its stop, and the Pez carries on.
+    const m = model(0);
+    const a = -25, r = a * Math.PI / 180, u = [Math.cos(r), Math.sin(r)], nv = [u[1], -u[0]], O = [-6, -3];
+    const at2 = (s, h = 0) => [O[0] + u[0] * s + nv[0] * h, O[1] + u[1] * s + nv[1] * h];
+    const base0 = m.n(...at2(-2, -0.8), { pin: true }), base1 = m.n(...at2(11, -0.8), { pin: true }); m.l('board', [base0, base1], { mat: 'pla' });
+    m.n(...at2(0), { pin: true, magnet: 0.15 }); // the fixed magnet
+    const R = m.n(...at2(1.5), { track: a, magnet: 0.15, kg: 0.004 }), F = m.n(...at2(5), { track: a, kg: 0.002 });
+    const lip = m.n(...at2(1.5, 1.6), { kg: 0.0004 }); // taller than the Pez, so it pushes the whole back face
+    m.l('spar', [R, F], { mat: 'pla', half: 0.12 }); m.l('spar', [R, lip], { mat: 'pla', half: 0.12 }); m.l('rod', [F, lip], { hidden: true, ghost: true });
+    const pez = solid(m, at(SHAPES.box(1.6, 0.9), ...at2(2.6, 0.6), a), { kg: 0.0007 });
+    m.nodes[pez.corners[0]].trace = true;
+    m.l('rod', [R, m.n(...at2(-1), { pin: true })], { latch: true }); // click lock
+    m.l('limit', [R, m.n(...at2(9.5), { pin: true })], { min: 4 }); // end of travel: 4 cm
+    return m; } },
+  { group: 'Off the print bed', id: 'pezcannon', name: 'Lever-action Pez cannon (firing stroke)', make() {
+    // Cocked and loaded: the bottom Pez sits in the breech, three more wait in the magazine.
+    // A #16 band pulls the plunger; the sear lets go at 0.3 s (or Fire). The plunger stops
+    // 1.2 cm into the barrel and the Pez flies on. Then the magazine drops the next one onto the plunger.
+    const m = model(6);
+    const P = (x, y, o) => m.n(x, y, { pin: true, ...o }), wall = (a, b) => m.l('spar', [P(...a), P(...b)], { mat: 'pla', half: 0.15 });
+    // a solid's corners are 1 mm round, so a 9 mm Pez needs about 11 mm plus the walls
+    wall([-7, 1], [13, 1]); // barrel floor
+    wall([2.05, -0.6], [13, -0.6]); // barrel roof, from the magazine forward
+    wall([-7, -0.6], [-0.35, -0.6]); // roof over the plunger
+    wall([-0.35, -0.6], [-0.35, -6]); wall([2.05, -0.6], [2.05, -6]); // magazine
+    for (let i = 0; i < 4; i++) { const b = solid(m, SHAPES.box(1.6, 0.9).map(([x, y]) => [x + 0.85, y + 0.25 - i * 1.15]), { kg: 0.0007 }); if (!i) { m.nodes[b.corners[0]].trace = true; m.nodes[b.corners[0]].cd = 1.05; } }
+    const pt = m.n(-0.45, 0.05, { roller: true, kg: 0.002 }), pb = m.n(-0.45, 0.7, { roller: true, kg: 0.002 }), tail = m.n(-3, 0.4, { roller: true, kg: 0.002 });
+    m.l('spar', [pt, pb], { mat: 'pla', half: 0.12 }); m.l('rod', [pt, tail], { ghost: true }); m.l('rod', [pb, tail], { ghost: true });
+    const pul = wheel(m, 6, 2, 0.4, { pin: true, mass: 0.005 }); m.l('band', [tail, pul, P(2, 2)], { size: '16', loops: 1 }); // about 2x stretched
+    m.l('rod', [tail, P(-5, 0.4)], { latch: true }); // sear
+    m.l('limit', [pb, P(5, 0.7)], { min: 4.25 }); // plunger stop, 1.2 cm into the barrel
+    return m; } },
+  { group: 'Off the print bed', id: 'pezdrum', name: 'Pez shooter v2 (drum feed)', make() {
+    // One trigger pull: a rack under the drum turns it a third of a turn,
+    // carrying the Pez at the top of the magazine round and down into the barrel chute.
+    // A ratchet stops the drum running back. The finger is a 2 N pull, held until 0.3 s.
+    const m = model(8);
+    const pts = []; // three pockets 1.3 cm wide, 1.2 cm deep, in a 2 cm drum, Pez end-on
+    for (let k = 0; k < 3; k++) {
+      const c = -Math.PI / 2 + k * 2 * Math.PI / 3, ar = Math.asin(0.65 / 2), af = Math.asin(0.65 / 0.8);
+      pts.push([2 * Math.cos(c - ar), 2 * Math.sin(c - ar)], [0.8 * Math.cos(c - af), 0.8 * Math.sin(c - af)], [0.8 * Math.cos(c + af), 0.8 * Math.sin(c + af)], [2 * Math.cos(c + ar), 2 * Math.sin(c + ar)]);
+      for (const t of [0.33, 0.66]) { const a = c + ar + t * (2 * Math.PI / 3 - 2 * ar); pts.push([2 * Math.cos(a), 2 * Math.sin(a)]); }
+    }
+    const d = cam(m, 0, 0, pts, { kg: 0.005, fric: 0.3 }); m.nodes[d.hub].wheel.ratchet = 1;
+    const P = (x, y) => m.n(x, y, { pin: true }), wall = (a, b) => m.l('spar', [P(...a), P(...b)], { mat: 'pla', half: 0.1 });
+    wall([-0.8, -2.1], [-0.8, -7.5]); wall([0.8, -2.1], [0.8, -7.5]); // magazine over the top pocket
+    wall([-2.25, -2.1], [-2.25, 2.3]); wall([-2.25, 2.3], [7, 5]); // housing, left, and the chute floor
+    wall([2.25, -2.1], [2.25, -0.2]); wall([2.25, -0.2], [7, 1.6]); // housing, right, and the chute roof
+    for (let i = 0; i < 4; i++) solid(m, SHAPES.box(0.9, 0.9).map(([x, y]) => [x, y - 1.5 - i * 1.15]), { kg: 0.0007 });
+    // the pinion: 1 cm pitch radius on the drum's shaft, behind it; its rack runs under the hub
+    const t = m.n(0, 1, { track: 0, kg: 0.004, force: [-2, 0] }); // the trigger, finger pulling it back
+    rack(m, d.hub, t, { R: 1 }); // locked through the stroke; the pawl slips on the way back (not run here)
+    m.l('rod', [t, P(2, 1)], { latch: true, ghost: true });
+    m.l('limit', [t, P(-4, 1)], { min: 4 - 2 * Math.PI / 3 }); // a pull of one pocket
     return m; } },
   { group: 'Stunts', id: 'anvil', name: 'Anvil drop', make() {
     const m = model(0); stickman(m, 0, 0); anvil(m, 0, -70); return m; } },
