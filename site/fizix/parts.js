@@ -100,6 +100,13 @@ export const TOOLS = [
 ];
 
 // ---------- Builders ----------
+// A square wheel: hub, four rubber corners, rim and spokes (triangulated, so it's one stiff piece).
+function squareWheel(m, x, y, a, r = 0.3, half) {
+  const hub = m.n(x, y, { kg: 0.05 }), c = [[-a, -a], [a, -a], [a, a], [-a, a]].map(([dx, dy]) => m.n(x + dx, y + dy, { r, kg: 0.05, mat: 'rubber' }));
+  for (let i = 0; i < 4; i++) { m.l('rod', [c[i], c[(i + 1) % 4]], half ? { half, mat: 'rubber' } : {}); m.l('rod', [hub, c[i]]); }
+  return { hub, spoke: c[0] };
+}
+
 function model(ground = null, groundMat) {
   const m = { nodes: [], links: [], ground, figs: {}, meshes: [], belts: [], racks: [], ...(groundMat ? { groundMat } : {}) };
   m.n = (x, y, o = {}) => (m.nodes.push({ x, y, ...o }), m.nodes.length - 1);
@@ -341,6 +348,16 @@ export const PRESETS = [
       m.l('rod', [wall, piv]); weldAt(m, piv, wall, c); m.l('rod', [piv, c]); m.l('rod', [c, t]); if (w) weldAt(m, c, piv, t);
     }
     return m; } },
+  // Bearings: a joint where one member turns against another, with a motor or a brake. Wheels don't have to be round.
+  { group: 'Bearings', id: 'squarecart', name: 'Reinventing the wheel', make() {
+    // Square wheels on flat ground. The rear bearing's motor turns one spoke against the frame; the ride is lumpy.
+    const m = model(0); const hubs = [];
+    for (const x of [-8, 8]) hubs.push(squareWheel(m, x, -3.3, 3));
+    const top = m.n(0, -11, { mass: 1 });
+    m.l('rod', [hubs[0].hub, hubs[1].hub]); m.l('rod', [hubs[0].hub, top]); m.l('rod', [hubs[1].hub, top]);
+    m.nodes[hubs[0].hub].bear = { rot: hubs[0].spoke, sta: hubs[1].hub, motor: 1, rpm: 30, tmax: 60 };
+    m.nodes[hubs[0].hub].trace = true;
+    return m; } },
   { group: 'Levers', id: 'lever1', name: 'Class 1 lever',
     nodes: [n(-20, 0, { mass: 3 }), n(0, 0), n(10, 0, { mass: 6 }), n(0, 8, { pin: true })],
     links: [l('rod', 0, 1), l('rod', 1, 2), l('rod', 1, 3), l('rod', 0, 3), l('rod', 2, 3)] },
@@ -392,7 +409,7 @@ export const PRESETS = [
     m.l('rope', [a, low, top, hand]); m.l('rod', [low, load]); return m; } },
   { group: 'Rotating', id: 'winch', name: 'Motor winch', make() {
     const m = model();
-    const drum = wheel(m, -30, 0, 3, { pin: true, motor: 1, rpm: 30, tmax: 400 }), top = wheel(m, 20, -30, 3, { pin: true, mass: 0.3 });
+    const drum = wheel(m, -30, 0, 3, { pin: true, motor: 1, rpm: 30, tmax: 60 }), top = wheel(m, 20, -30, 3, { pin: true, mass: 0.3 });
     const load = m.n(20, 15, { mass: 5 });
     m.l('rope', [drum, top, load]); return m; } },
   { group: 'Rotating', id: 'crank', name: 'Crank and slider', make() {
