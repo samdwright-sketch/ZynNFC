@@ -387,6 +387,23 @@ export const PRESETS = [
     // theory says it dips F L³ / 3EI = 0.196 × 1000 / (3 × 98.4) = 0.66 cm.
     const m = model(); const js = leaf(m, -5, 0, 5, 0, { t: 1.5, w: 10 });
     m.nodes[js[js.length - 1]].kg = 0.02; return m; } },
+  { group: 'Off the print bed', id: 'pezgate', name: 'Pez gate (magnet trapdoor)', make() {
+    // Sam's sketch: two L-arms on pivots, magnet tips meeting under the Pez, springs pulling the tops outward
+    // so it rests shut. A thumb (let go at 0.5 s) pushes the Pez down: the magnets part, the legs swing
+    // down and the uprights fold in onto the Pez's sides, holding it cocked.
+    const m = model(null);
+    const arm = (sx) => { // sx -1 left, +1 right
+      const piv = m.n(3 * sx, 0, { pin: true }), top = m.n(3 * sx, -5, { kg: 0.001 }), tip = m.n(0.3 * sx, 0, { kg: 0.001, r: 0.3, magnet: 0.15 * sx, mat: 'pla' });
+      m.l('rod', [piv, top], { mat: 'pla', half: 0.15 }); m.l('rod', [piv, tip], { mat: 'pla', half: 0.15 }); m.l('flex', [top, piv, tip], { kt: 2000, hidden: true }); // the L is one stiff piece
+      const anchor = m.n(7 * sx, -5, { pin: true }); m.l('spring', [top, anchor], { k: 0.1, rest: 2 });
+      m.n(3.6 * sx, -4.5, { pin: true, r: 0.4, mat: 'pla' }); // the frame the arm rests against when shut
+    };
+    arm(-1); arm(1);
+    solid(m, at(SHAPES.box(2.6, 4), 0, -2.45), { mat: 'pla', kg: 0.0015 });
+    const thumb = m.n(0, -6, { r: 0.6, kg: 0.03, track: 90, force: [0, 12], mat: 'flesh' }), hold = m.n(0, -9, { pin: true });
+    m.l('rod', [thumb, hold], { latch: true, fireAt: 0.5 });
+    m.l('limit', [thumb, hold], { max: 6.2 }); // a thumb only goes so far: 2 cm past the Pez's top
+    return m; } },
   // From above: these run in the top view, where gravity presses parts onto the table.
   { group: 'From above', id: 'puck', name: 'Air hockey', make() {
     // A puck kicked off a fixed magnet on a floating (frictionless) table. Change the table to felt and it stops.
