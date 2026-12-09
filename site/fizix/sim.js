@@ -358,6 +358,8 @@ export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic 
   // ground, rods, and each other. The other side feels the same push, so a
   // person on a bridge loads the bridge. A wheel's contact point moves with
   // its spin, so friction there turns it: that is rolling.
+  const nearBear = new Set(); // joints linked straight to a bearing: the rotor and the frame sit side by side on the axle, not in one plane
+  for (const l of m.links) if (l.path.length === 2) { const [a, b] = l.path; if (nodes[a]?.bear) nearBear.add(a * N + b); if (nodes[b]?.bear) nearBear.add(b * N + a); }
   const cols = [];
   for (let i = 0; i < N; i++) if (nodes[i].r > 0 && !(!dynamic && nodes[i].prop)) cols.push(i);
   const walking = (p) => p.fig && figs[p.fig] && figs[p.fig].walk && !figs[p.fig].ko;
@@ -395,10 +397,12 @@ export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic 
       const [a, b] = link.path;
       if (a === i || b === i) continue;
       const A = nodes[a], B = nodes[b];
+      if (p.pin && A.pin && B.pin) continue;
       if (p.fig && (A.fig === p.fig || B.fig === p.fig)) continue;
       if (p.body && A.body === p.body) continue; // a solid doesn't hit itself
       if ((p.layer || 0) !== (A.layer || 0)) continue; // stacked: it passes over or under
       if (A.on?.hub === i || B.on?.hub === i) continue; // a wheel's own crank rods
+      if ((A.bear && nearBear.has(a * N + i)) || (B.bear && nearBear.has(b * N + i))) continue; // a rotor turns past the frame on its own axle
       const dx = B.x - A.x, dy = B.y - A.y, L2 = dx * dx + dy * dy || 1e-9;
       const t = Math.max(0, Math.min(1, ((p.x - A.x) * dx + (p.y - A.y) * dy) / L2));
       const cx = A.x + t * dx, cy = A.y + t * dy, ex = p.x - cx, ey = p.y - cy, d = Math.hypot(ex, ey);
@@ -408,6 +412,7 @@ export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic 
   }
   for (let a = 0; a < cols.length; a++) for (let b = a + 1; b < cols.length; b++) {
     const i = cols[a], j = cols[b], p = nodes[i], q = nodes[j];
+    if (p.pin && q.pin) continue; // two fixed things never meet
     if (p.fig && p.fig === q.fig) continue;
     if (p.body && p.body === q.body) continue;
     if (p.on?.hub === j || q.on?.hub === i) continue;
@@ -428,6 +433,27 @@ export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic 
         const mi = massOf(p), cap = down[p.fig] * mi * G * 0.3;
         fx[i] += Math.max(-cap, Math.min(cap, (figs[p.fig].walk * Math.min(1, down[p.fig] / 0.4) - (p.vx || 0)) * mi * 8 / scale)); } // and shuffles slowly
     }
+  }
+
+  // Bearings: a joint where one member (the rotor) turns against another (the
+  // frame), or against the world if the joint is pinned. Any shape can be the
+  // rotor, square wheels included: the bearing only sees the turn of one arm.
+  // A motor drives the turn towards its rpm with at most tmax; friction resists it.
+  for (let j = 0; j < N; j++) {
+    const p = nodes[j], b = p.bear; if (!b || frozen(p)) continue;
+    const A = nodes[b.rot], S = b.sta != null ? nodes[b.sta] : null; if (!A || (!S && !p.pin)) continue;
+    const arm = (Q) => { const rx = Q.x - p.x, ry = Q.y - p.y, L2 = rx * rx + ry * ry || 1e-6; return { rx, ry, L2, w: (rx * ((Q.vy || 0) - (p.vy || 0)) - ry * ((Q.vx || 0) - (p.vx || 0))) / L2, I: massOf(Q) * L2 }; };
+    const a = arm(A), s = S ? arm(S) : { w: 0, I: Infinity };
+    const w = a.w - s.w, I = 1 / (1 / a.I + 1 / s.I), grip = dt ? 0.5 * I / (dt * scale) : 0; // torque that would stop the turn in one step
+    const tmax = b.tmax ?? 300;
+    let T = 0;
+    if (b.motor && !dynamic) T = -Math.max(-tmax, Math.min(tmax, w * grip)); // in edit, a motor holds
+    else if (b.motor) T = Math.max(-tmax, Math.min(tmax, (b.motor * (b.rpm ?? 60) * Math.PI / 30 - w) * Math.min(tmax, grip)));
+    if (b.fric) T -= Math.sign(w) * Math.min(b.fric, Math.abs(w) * grip);
+    b.w = w; b.torque = T;
+    if (!T) continue;
+    const fa = T / a.L2; fx[b.rot] += -a.ry * fa; fy[b.rot] += a.rx * fa; fx[j] -= -a.ry * fa; fy[j] -= a.rx * fa;
+    if (S) { const fs = -T / s.L2; fx[b.sta] += -s.ry * fs; fy[b.sta] += s.rx * fs; fx[j] -= -s.ry * fs; fy[j] -= s.rx * fs; }
   }
 
   // Rim joints hand their force to the wheel: a push on the hub and a turn.

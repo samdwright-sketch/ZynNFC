@@ -70,6 +70,7 @@ function removeNodes(set) {
 function mergeNode(src, dst) {
   for (const l of model.links) l.path = l.path.map((j) => j === src ? dst : j);
   for (const p of model.nodes) if (p.on?.hub === src) p.on.hub = dst;
+  for (const p of model.nodes) if (p.bear) { if (p.bear.rot === src) p.bear.rot = dst; if (p.bear.sta === src) p.bear.sta = dst; }
   removeExact(new Set([src]));
 }
 function removeExact(all) {
@@ -78,6 +79,9 @@ function removeExact(all) {
   model.nodes = model.nodes.filter((_, i) => !all.has(i)); drawn = drawn.filter((_, i) => !all.has(i));
   model.links = model.links.map((l) => ({ ...l, path: l.path.filter((j) => map[j] >= 0).map((j) => map[j]) })).filter((l) => l.path.length > (LINK_TYPES[l.type].torsion ? 2 : 1));
   for (const p of model.nodes) if (p.on) p.on.hub = map[p.on.hub];
+  for (const p of model.nodes) if (p.bear) { // a bearing goes with its rotor; losing its frame leaves it on the world only if pinned
+    const b = p.bear; b.rot = map[b.rot]; b.sta = b.sta == null ? null : map[b.sta] >= 0 ? map[b.sta] : null;
+    if (b.rot < 0 || (b.sta == null && !p.pin)) delete p.bear; }
   for (const k of ['meshes', 'belts']) model[k] = (model[k] || []).filter((g) => map[g.a] >= 0 && map[g.b] >= 0).map((g) => ({ a: map[g.a], b: map[g.b] }));
   model.racks = (model.racks || []).filter((g) => map[g.hub] >= 0 && map[g.rack] >= 0).map((g) => ({ ...g, hub: map[g.hub], rack: map[g.rack] }));
   reprep();
@@ -480,6 +484,20 @@ function nodeItems(i) {
       ...(p.r ? [matItem(p)] : []),
       ...(w.cam ? [] : [{ ic: 'node', t: 'Remove wheel', fn: () => { delete p.wheel; p.r = 0; model.nodes.forEach((q) => { if (q.on?.hub === i) delete q.on; }); for (const k of ['meshes', 'belts']) model[k] = model[k].filter((g) => g.a !== i && g.b !== i); model.racks = (model.racks || []).filter((g) => g.hub !== i); reprep(); } }]),
       { sep: 1 });
+  }
+  { // Bearing: one member turns against another (or the world, if pinned), with a motor or a brake
+    const nb = model.links.filter((l) => !l.hidden && LINK_TYPES[l.type].rigid && l.path.length === 2 && l.path.includes(i)).map((l) => l.path[0] === i ? l.path[1] : l.path[0]);
+    const b = p.bear;
+    if (b) items.push({ hd: `Bearing${playing ? ` · ${((b.w || 0) * 30 / Math.PI).toFixed(0)} rpm` : b.motor ? ` · hold ${Math.abs(b.torque || 0).toFixed(0)} N·cm` : ''}` },
+      { ic: 'motor', t: 'Motor clockwise', fn: () => { b.motor = 1; }, on: b.motor === 1 }, { ic: 'motor', t: 'Motor anticlockwise', fn: () => { b.motor = -1; }, on: b.motor === -1 },
+      ...(b.motor ? [{ ic: 'motor', t: 'Motor off', fn: () => { b.motor = 0; } },
+        { ic: 'motor', t: `Speed ${+(b.rpm ?? 60).toFixed(1)} rpm…`, fn: async () => { const v = await ask('Motor speed (rpm)', b.rpm ?? 60); if (v !== null && +v > 0) b.rpm = +v; } },
+        { ic: 'motor', t: `Torque ${b.tmax ?? 300} N·cm max…`, fn: async () => { const v = await ask('Most the motor can push (N·cm)', b.tmax ?? 300); if (v !== null && +v > 0) b.tmax = +v; } }] : []),
+      { ic: 'wheel', t: b.fric ? `Brake ${b.fric} N·cm…` : 'Add friction…', fn: async () => { const v = await ask('Bearing friction (N·cm, 0: free)', b.fric || 20); if (v !== null) { if (+v > 0) b.fric = +v; else delete b.fric; } } },
+      ...(b.sta != null ? [{ ic: 'rod', t: 'Swap rotor and frame', fn: () => { [b.rot, b.sta] = [b.sta, b.rot]; } }] : []),
+      { ic: 'clear', t: 'Remove bearing', fn: () => { delete p.bear; } }, { sep: 1 });
+    else if (!p.wheel && (p.pin ? nb.length >= 1 : nb.length >= 2))
+      items.push({ ic: 'wheel', t: 'Bearing (motor, brake)', fn: () => { p.bear = { rot: nb[nb.length - 1], sta: p.pin ? null : nb[0], motor: 0 }; } }, { sep: 1 });
   }
   items.push({ hd: 'Joint' },
     { ic: 'pin', t: 'Pivot', k: 'P', fn: set('pin'), on: p.pin }, { ic: 'roller', t: 'Roller', k: 'L', fn: set('roller'), on: p.roller },
@@ -973,6 +991,10 @@ function draw() {
     else if (scenery.has(i) && !p.magnet && !p.force) { ctx.fillStyle = COL.muted; ctx.fillRect(x - 2, y - 2, 4, 4); }
     else if (!p.fig) {
       supportGlyph(p, x, y);
+      if (p.bear) { // a bearing: a ring, with the motor's turn arrow
+        ctx.strokeStyle = p.bear.motor ? COL.push : COL.ink; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x, y, 6, 0, 7); ctx.stroke();
+        if (p.bear.motor) { const d = p.bear.motor * mir(); ctx.beginPath(); ctx.arc(x, y, 10, -2.2, 0.4, d < 0); ctx.stroke(); const e = d > 0 ? 0.4 : -2.2, ex = x + 10 * Math.cos(e), ey = y + 10 * Math.sin(e);
+          ctx.beginPath(); ctx.moveTo(ex - 3, ey - 3 * d); ctx.lineTo(ex, ey); ctx.lineTo(ex + 3, ey - 3 * d); ctx.stroke(); } }
       if (p.magnet) { // a bar magnet: the outward half shows its pole
         const { ax, ay } = magAxis(model, i), [ex, ey] = toS(p.x + ax, p.y + ay), u = Math.atan2(ey - y, ex - x);
         ctx.save(); ctx.translate(x, y); ctx.rotate(u);
