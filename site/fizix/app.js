@@ -305,6 +305,11 @@ function makeRack(hub, j) {
   (model.racks ||= []).push({ hub, rack: j, u: [+u[0].toFixed(6), +u[1].toFixed(6)], sig, d0: +((drawn[j][0] - drawn[hub][0]) * u[0] + (drawn[j][1] - drawn[hub][1]) * u[1]).toFixed(4) });
 }
 // A bend spring at joint i, between the first two members that meet there.
+// Weld: every pair of members meeting here holds its angle, so an L or a T is one stiff piece.
+function weld(i) {
+  const ends = model.links.filter((l) => !l.hidden && LINK_TYPES[l.type].rigid && l.path.length === 2 && l.path.includes(i)).map((l) => l.path[0] === i ? l.path[1] : l.path[0]);
+  for (let a = 0; a < ends.length; a++) for (let b = a + 1; b < ends.length; b++) addLink('flex', [ends[a], i, ends[b]], { kt: 5000, hidden: true, weld: true });
+}
 function addBend(i) {
   const arms = [];
   for (const l of model.links) { if (l.hidden || LINK_TYPES[l.type].torsion || !l.path.includes(i)) continue; const k = l.path.indexOf(i), o = l.path[k > 0 ? k - 1 : k + 1]; if (o != null && !arms.includes(o)) arms.push(o); }
@@ -483,7 +488,14 @@ function nodeItems(i) {
   if (p.mass) items.push({ ic: 'weight', t: 'No weight', fn: () => { delete p.mass; } });
   items.push({ ic: 'magnet', t: p.magnet ? 'Flip pole' : 'Magnet N', fn: () => { p.magnet = p.magnet ? -p.magnet : 1; } });
   if (p.magnet) items.push({ ic: 'magnet', t: 'No magnet', fn: () => { delete p.magnet; } });
-  if (p.force) items.push({ ic: 'force', t: 'No push', fn: () => { p.force = null; } });
+  if (p.force) items.push({ ic: 'force', t: 'No push', fn: () => { p.force = null; delete p.pushFor; delete p.pushAt; } },
+    { ic: 'force', t: p.pushFor != null ? `Push ${p.pushFor} s from ${p.pushAt || 0} s…` : 'Push for a moment…', fn: async () => {
+      const v = await ask('Push lasts (s, blank: all the time)', p.pushFor ?? 0.2); if (v === null) return;
+      if (v === '') { delete p.pushFor; delete p.pushAt; return; } p.pushFor = Math.max(0.001, +v);
+      const a = await ask('Push starts at (s into Play)', p.pushAt || 0); if (a !== null && +a >= 0) { if (+a) p.pushAt = +a; else delete p.pushAt; } } });
+  { const welds = model.links.filter((l) => l.weld && l.path[1] === i), members = model.links.filter((l) => !l.hidden && LINK_TYPES[l.type].rigid && l.path.length === 2 && l.path.includes(i));
+    if (welds.length) items.push({ ic: 'rod', t: 'Unweld (hinge again)', fn: () => { model.links = model.links.filter((l) => !(l.weld && l.path[1] === i)); } });
+    else if (members.length >= 2) items.push({ ic: 'rod', t: 'Weld (one stiff piece)', fn: () => weld(i) }); }
   items.push({ ic: 'boulder', t: p.r ? 'Not solid' : 'Solid (collides)', fn: () => { p.r = p.r ? 0 : 1; } });
   if (p.r) items.push(matItem(p));
   items.push({ sep: 1 },
@@ -510,6 +522,7 @@ function linkItems(k) {
     { sep: 1 },
     { ic: 'node', t: l.type === 'rope' ? 'Add pulley here' : 'Split here', fn: (lk) => lk && splitLink(k, lk.s, lk.x, lk.y) },
     ...(LINK_TYPES[l.type].mat && l.type !== 'rod' ? [{ ic: 'material', t: `${matLabel(l.mat || LINK_TYPES[l.type].mat)}…`, fn: () => matItems(l.mat || LINK_TYPES[l.type].mat, (m) => { if (m === LINK_TYPES[l.type].mat) delete l.mat; else l.mat = m; }) }] : []),
+    ...(LINK_TYPES[l.type].rigid && !l.body ? [{ ic: 'rod', t: `Thickness ${(20 * (l.half ?? LINK_TYPES[l.type].half ?? 0.6)).toFixed(0)} mm…`, fn: async () => { const v = await ask('How thick it is, for what it bumps into (mm)', +(20 * (l.half ?? LINK_TYPES[l.type].half ?? 0.6)).toFixed(1)); if (v !== null && +v > 0) l.half = +v / 20; } }] : []),
     ...(LINK_TYPES[l.type].rigid ? [{ ic: 'walk', t: l.ghost ? 'Make solid' : 'Make pass-through', fn: () => { if (l.ghost) delete l.ghost; else l.ghost = true; } }] : []),
     ...(LINK_TYPES[l.type].stop ? [
       { ic: 'limit', t: `Longest ${(l.max ?? l.rest).toFixed(1)} cm…`, fn: async () => { const v = await ask('Pulls tight past (cm)', +(l.max ?? l.rest).toFixed(2)); if (v !== null && +v > 0) l.max = +v; } },
@@ -917,7 +930,7 @@ function draw() {
     const T0 = LINK_TYPES[l.type], T = l.mat && l.mat !== T0.mat ? { ...T0, color: MATERIALS[l.mat].color } : T0, F = linkForce(model, l);
     const showF = showForces && !l.body; // a solid's edges are internal; its contacts tell the story
     const col = (showF && forceColor(F)) || T.color;
-    ctx.strokeStyle = col; ctx.lineCap = 'round'; ctx.lineWidth = T.width + (showF ? Math.min(5, Math.abs(F) / 50) : 0);
+    ctx.strokeStyle = col; ctx.lineCap = 'round'; ctx.lineWidth = (l.half ? Math.max(1.5, 2 * l.half * view.s) : T.width) + (showF ? Math.min(5, Math.abs(F) / 50) : 0); // a set thickness draws to scale
     ctx.setLineDash(l.ghost ? [6, 3] : l.latch ? [2, 2] : T.dash || []);
     if (l.latch && !(showF && forceColor(F))) ctx.strokeStyle = '#ff6b6b';
     const pts = l.path.map((j) => toS(model.nodes[j].x, model.nodes[j].y));

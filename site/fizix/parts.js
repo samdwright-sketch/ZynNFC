@@ -228,6 +228,8 @@ export function wheel(m, x, y, R, o = {}) {
 // A joint riding a wheel's rim at angle phi (radians, clockwise from +x).
 export const rim = (m, hub, rr, phi) => { const h = m.nodes[hub]; return m.n(h.x + rr * Math.cos(phi), h.y + rr * Math.sin(phi), { on: { hub, rr, phi } }); };
 
+// Weld the corner at j between members to a and b: it holds its angle (one stiff piece).
+function weldAt(m, j, a, b) { m.l('flex', [a, j, b], { kt: 5000, hidden: true, weld: true }); }
 // A walled rink, w by h half-sizes, pinned rods on layer 0.
 function rink(m, w, h, layers = [0]) {
   for (const layer of layers) { // a wall on each layer: it stands taller than anything on them
@@ -255,6 +257,90 @@ const l = (type, ...path) => ({ type, path });
 
 // Coordinates in cm, y down. Either data or make() returning a model.
 export const PRESETS = [
+  // Start here: small, one-idea machines to poke at. Each runs on Play.
+  { group: 'Start here', id: 'seesaw', name: 'Seesaw launch', make() {
+    // A 3 kg ball drops on one end; the 0.3 kg ball on the other end goes up.
+    const m = model(0);
+    const piv = m.n(0, -6, { pin: true }), a = m.n(-20, -1.2), b = m.n(20, -10.8); m.l('board', [a, piv]); m.l('board', [piv, b]);
+    m.n(-18, -4, { r: 1.5, mass: 0.3, mat: 'rubber', trace: true });
+    m.n(18, -45, { r: 2.5, mass: 3, mat: 'steel' });
+    weldAt(m, piv, a, b); return m; } },
+  { group: 'Start here', id: 'atwood', name: 'Counterweight pulley', make() {
+    // 3 kg against 2 kg over one pulley: the heavy side wins, slowly. a = g·(3-2)/(3+2) = 2 m/s².
+    const m = model();
+    const top = wheel(m, 0, -30, 3, { pin: true, mass: 0.1 });
+    const a = m.n(-3, 0, { mass: 3, trace: true }), b = m.n(3, -10, { mass: 2 });
+    m.l('rope', [a, top, b]); return m; } },
+  { group: 'Start here', id: 'lift', name: 'Pulley lift', make() {
+    // A motor drum hauls rope over a top pulley and down to a moving pulley: the 10 kg load rises at half the rope speed.
+    const m = model(0);
+    const drum = wheel(m, -25, -5, 2.5, { pin: true, motor: 1, rpm: 60, tmax: 600 });
+    const top = wheel(m, 0, -50, 3, { pin: true, mass: 0.3 }), anchor = m.n(6, -50, { pin: true });
+    const low = wheel(m, 3, -15, 3, { mass: 0.3 }), load = m.n(3, -5, { mass: 10 });
+    m.l('rope', [drum, top, low, anchor]); m.l('rod', [low, load]); return m; } },
+  { group: 'Start here', id: 'simplecart', name: 'Simple cart', make() {
+    // Two wheels and a frame. A push for a quarter second, then it coasts until rolling losses stop it.
+    const m = model(0);
+    const w1 = wheel(m, -6, -3, 3, { mass: 0.5 }), w2 = wheel(m, 6, -3, 3, { mass: 0.5 }), top = m.n(0, -8, { mass: 2, force: [15, 0], pushFor: 0.25, trace: true });
+    m.l('rod', [w1, w2]); m.l('rod', [w1, top]); m.l('rod', [w2, top]); return m; } },
+  { group: 'Start here', id: 'motorcar', name: 'Motor car up a hill', make() {
+    // Rear-wheel drive on rubber tyres. Steeper than about 30° and the wheels spin.
+    const m = model(0);
+    const r0 = m.n(10, 0, { pin: true }), r1 = m.n(70, -20, { pin: true }), r2 = m.n(110, -20, { pin: true }); m.l('board', [r0, r1]); m.l('board', [r1, r2]);
+    const w1 = wheel(m, -20, -3, 3, { mass: 0.5, motor: 1, rpm: 120, tmax: 60 }), w2 = wheel(m, -6, -3, 3, { mass: 0.5 }), top = m.n(-13, -9, { mass: 2, trace: true });
+    m.l('rod', [w1, w2]); m.l('rod', [w1, top]); m.l('rod', [w2, top]); return m; } },
+  { group: 'Start here', id: 'pendulum', name: 'Pendulum', make() {
+    // 25 cm long: one swing there and back takes 2π√(L/g) ≈ 1 s.
+    const m = model();
+    const p = m.n(0, -25, { pin: true }), bob = m.n(25 * Math.sin(0.6), -25 + 25 * Math.cos(0.6), { r: 1.5, mass: 1, mat: 'steel', trace: true });
+    m.l('rod', [p, bob]); return m; } },
+  { group: 'Start here', id: 'double', name: 'Double pendulum (chaos)', make() {
+    // Two arms, one hinge each. Nudge the start by a millimetre and the path is different every time.
+    const m = model();
+    const p = m.n(0, -30, { pin: true }), a = m.n(15, -30, { mass: 1 }), b = m.n(30, -32, { r: 1.2, mass: 1, trace: true });
+    m.l('rod', [p, a]); m.l('rod', [a, b]); return m; } },
+  { group: 'Start here', id: 'cradle', name: "Newton's cradle", make() {
+    // Five steel balls touching. Lift one, let go: one flies out the far side.
+    const m = model();
+    for (let k = 0; k < 5; k++) {
+      const x = (k - 2) * 4, p = m.n(x, -30, { pin: true });
+      const ball = k === 0 ? m.n(x - 15 * Math.sin(0.7), -30 + 15 * Math.cos(0.7), { r: 2, mass: 0.2, mat: 'steel', bounce: 1 }) : m.n(x, -15, { r: 2, mass: 0.2, mat: 'steel', bounce: 1 });
+      m.l('rope', [p, ball]);
+    }
+    return m; } },
+  { group: 'Start here', id: 'bouncer', name: 'Spring and weight', make() {
+    // A 1 kg weight hangs 10 cm down a spring of about 1 N/cm; pulled 5 cm further, it bobs √(k/m)/2π ≈ 1.6 times a second.
+    const m = model();
+    const top = m.n(0, -30, { pin: true, mass: 1 }), w = m.n(0, 5, { mass: 1, trace: true });
+    m.l('spring', [top, w], { k: 2, rest: 20 }); return m; } },
+  { group: 'Start here', id: 'dominoes', name: 'Dominoes', make() {
+    // Eight wooden dominoes, the first already leaning.
+    const m = model(0);
+    solid(m, at(SHAPES.box(2, 10), 0.6, -5.3, 12), { mat: 'wood', kg: 0.1 }); // the first one, already tipping
+    for (let k = 1; k < 8; k++) solid(m, at(SHAPES.box(2, 10), 6 * k, -5.1), { mat: 'wood', kg: 0.1 });
+    return m; } },
+  { group: 'Start here', id: 'wrecking', name: 'Wrecking ball', make() {
+    // A 4 kg ball on a 30 cm rope swings into a stack of wooden blocks.
+    const m = model(0);
+    const p = m.n(0, -50, { pin: true }), ball = m.n(-30 * Math.sin(1.1), -50 + 30 * Math.cos(1.1), { r: 3, mass: 4, mat: 'steel' });
+    m.l('rope', [p, ball]);
+    for (let k = 0; k < 4; k++) solid(m, at(SHAPES.box(5, 5), 6, -2.6 - 5.2 * k), { mat: 'wood', kg: 0.3 });
+    return m; } },
+  { group: 'Start here', id: 'bowling', name: 'Bowling', make() {
+    // A ball rolls down a ramp and into six pins.
+    const m = model(0);
+    const r0 = m.n(-60, -25, { pin: true }), r1 = m.n(-25, 0, { pin: true }); m.l('board', [r0, r1]);
+    m.n(-57, -28.5, { r: 2, mass: 1, mat: 'rubber', trace: true });
+    for (let k = 0; k < 6; k++) solid(m, at(SHAPES.box(2, 8), 5 + 4 * k, -4.1), { mat: 'wood', kg: 0.1 });
+    return m; } },
+  { group: 'Start here', id: 'weldvs', name: 'Welded vs hinged', make() {
+    // Same L off the same welded mount, same weight. Left: the corner is a plain joint, so it folds. Right: welded.
+    const m = model();
+    for (const [x, w] of [[-15, false], [10, true]]) {
+      const wall = m.n(x, -30, { pin: true }), piv = m.n(x, -20, { pin: true }), c = m.n(x, -5), t = m.n(x + 10, -5, { mass: 1 });
+      m.l('rod', [wall, piv]); weldAt(m, piv, wall, c); m.l('rod', [piv, c]); m.l('rod', [c, t]); if (w) weldAt(m, c, piv, t);
+    }
+    return m; } },
   { group: 'Levers', id: 'lever1', name: 'Class 1 lever',
     nodes: [n(-20, 0, { mass: 3 }), n(0, 0), n(10, 0, { mass: 6 }), n(0, 8, { pin: true })],
     links: [l('rod', 0, 1), l('rod', 1, 2), l('rod', 1, 3), l('rod', 0, 3), l('rod', 2, 3)] },
