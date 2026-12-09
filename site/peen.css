@@ -49,14 +49,17 @@
     border: 1px solid; border-color: var(--chrome-lo) var(--chrome-hi) var(--chrome-hi) var(--chrome-lo); }
 
   /* Tiles: icon-and-label rows inside the window */
-  .tile { display: flex; align-items: center; gap: 14px; padding: 10px; color: inherit; text-decoration: none;
+  .tile { display: flex; align-items: center; gap: 12px; padding: 3px; color: inherit; text-decoration: none;
     border: 1px dashed transparent; }
-  .tile + .tile { margin-top: 6px; }
+  .body.tiles { padding: 3px; }
+  .tile + .tile { margin-top: 3px; }
   .tile:hover, .tile:focus-visible { border-color: var(--chrome-dk); background: var(--rainbow); outline: none; }
-  .tile .icon { width: 48px; height: 48px; flex: none; display: grid; place-items: center; font-size: 26px;
+  .tile .icon { width: 60px; height: 60px; flex: none; display: grid; place-items: center; font-size: 40px; padding: 3px;
     background: var(--chrome); border: 2px solid; border-color: var(--chrome-hi) var(--chrome-dk) var(--chrome-dk) var(--chrome-hi); }
-  .tile .name { font: 400 15px/1.3 var(--pixel); letter-spacing: .04em; }
-  .tile .desc { color: var(--muted); font-size: 12px; }
+  .tile .icon svg { width: 100%; height: 100%; image-rendering: pixelated; }
+  .tile > span:nth-child(2) { min-width: 0; }
+  .tile .name { font: 400 20px/1.2 var(--pixel); letter-spacing: .04em; }
+  .tile .desc { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .tile .go { margin-left: auto; font-size: 18px; color: var(--chrome-dk); }
 
   /* Forms */

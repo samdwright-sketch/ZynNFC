@@ -91,8 +91,8 @@
   <!-- Only for admins (private.admins); the admin page still asks for the PIN -->
   <section class="win hidden" id="adminWin">
     <div class="titlebar"><span>Admin</span></div>
-    <div class="body"><a class="tile" href="../admin/">
-      <span class="icon">🛠️</span>
+    <div class="body tiles"><a class="tile" href="../admin/">
+      <span class="icon" id="adminIcon">🛠️</span>
       <span><div class="name">Admin</div><div class="desc">Inbox, stickers and accounts</div></span>
       <span class="go" aria-hidden="true">&#9656;</span>
     </a></div>
@@ -130,6 +130,7 @@
 
 <script src="../avatars.js"></script>
 <script src="../shared.js"></script>
+<script src="../pixelicons.js"></script>
 <script>
 (() => {
   'use strict';
@@ -155,10 +156,13 @@
 
   // ---------- Tiles ----------
   const DEFAULT_APPS = [
-    { section: 'Games', name: 'Snuske', desc: "Eat the pouches. Get longer. Don't bite yourself.", icon: '🐍', href: 'snuske/' },
-    { section: 'Toys', name: 'Fizix', desc: 'Levers, pulleys, magnets. See where the force goes.', icon: '⚙️', href: 'fizix/' },
-    { section: 'Robotomy', name: 'Robotomy', desc: 'Personality tests, deeply unserious', icon: '🤖', href: 'robotomy/' },
+    { section: 'Robotomy', name: 'Robotomy', desc: 'Subjective rationalization', icon: 'px:robotomy', href: 'robotomy/' },
+    { section: 'Toys', name: 'Fizix', desc: 'Objective demonstration', icon: 'px:fizix', href: 'fizix/' },
+    { section: 'Games', name: 'Snuske', desc: 'Snake+snus', icon: 'px:snuske', href: 'snuske/' },
   ];
+  // "px:<key>" names a pixel-art icon from pixelicons.js; anything else is shown as text (emoji).
+  const iconHtml = (icon) => (/^px:/.test(icon || '') && window.PEEN_PIXEL?.[icon.slice(3)]) || esc(icon || '✨');
+  if (window.PEEN_PIXEL) $('adminIcon').innerHTML = window.PEEN_PIXEL.admin;
   function renderTiles(apps) {
     const sections = [];
     for (const a of apps) {
@@ -169,8 +173,8 @@
     }
     $('tiles').innerHTML = sections.map((sec) => `<section class="win">
       <div class="titlebar"><span>${esc(sec.name)}</span></div>
-      <div class="body">${sec.apps.map((a) => `<a class="tile" href="${esc(new URL(a.href, Samdw.root).href)}">
-        <span class="icon">${esc(a.icon || '✨')}</span>
+      <div class="body tiles">${sec.apps.map((a) => `<a class="tile" href="${esc(new URL(a.href, Samdw.root).href)}">
+        <span class="icon">${iconHtml(a.icon)}</span>
         <span><div class="name">${esc(a.name)}</div><div class="desc">${esc(a.desc || '')}</div></span>
         <span class="go" aria-hidden="true">&#9656;</span>
       </a>`).join('')}</div>

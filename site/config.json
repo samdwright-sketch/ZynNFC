@@ -7,25 +7,25 @@
   },
   "apps": [
     {
-      "name": "Snuske",
-      "desc": "Eat the pouches. Get longer. Don't bite yourself.",
-      "icon": "🐍",
-      "href": "snuske/",
-      "section": "Games"
+      "name": "Robotomy",
+      "desc": "Subjective rationalization",
+      "icon": "px:robotomy",
+      "href": "robotomy/",
+      "section": "Robotomy"
     },
     {
       "name": "Fizix",
-      "desc": "Levers, pulleys, magnets. See where the force goes.",
-      "icon": "⚙️",
+      "desc": "Objective demonstration",
+      "icon": "px:fizix",
       "href": "fizix/",
       "section": "Toys"
     },
     {
-      "name": "Robotomy",
-      "desc": "Personality tests, deeply unserious",
-      "icon": "🤖",
-      "href": "robotomy/",
-      "section": "Robotomy"
+      "name": "Snuske",
+      "desc": "Snake+snus",
+      "icon": "px:snuske",
+      "href": "snuske/",
+      "section": "Games"
     }
   ]
 }
