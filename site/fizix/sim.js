@@ -319,7 +319,8 @@ export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic 
     if (other?.seg) { const [a, b, t] = other.seg; ox = (1 - t) * (nodes[a].vx || 0) + t * (nodes[b].vx || 0); oy = (1 - t) * (nodes[a].vy || 0) + t * (nodes[b].vy || 0); }
     else if (other?.node != null) { const q = nodes[other.node]; ox = q.vx || 0; oy = q.vy || 0; if (q.wheel) { ox += q.wheel.w * q.r * ny; oy -= q.wheel.w * q.r * nx; } }
     const rvx = (p.vx || 0) - ox, rvy = (p.vy || 0) - oy, vn = rvx * nx + rvy * ny;
-    const Fn = Math.max(0, Kc * pen - 1.2 * Math.sqrt(Kc * mi / scale) * vn);
+    const bo = Math.max(p.bounce || 0, other?.node != null ? nodes[other.node].bounce || 0 : 0); // bounce: 0 dead, 1 lively
+    const Fn = Math.max(0, Kc * pen - 1.2 * (1 - 0.9 * bo) * Math.sqrt(Kc * mi / scale) * vn);
     const tx = -ny, ty = nx;
     let vt = rvx * tx + rvy * ty, meff = mi;
     if (p.wheel) { vt -= p.wheel.w * p.r; meff = 1 / (1 / mi + p.r ** 2 / inertiaOf(p)); }
@@ -344,6 +345,7 @@ export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic 
       const A = nodes[a], B = nodes[b];
       if (p.fig && (A.fig === p.fig || B.fig === p.fig)) continue;
       if (p.body && A.body === p.body) continue; // a solid doesn't hit itself
+      if ((p.layer || 0) !== (A.layer || 0)) continue; // stacked: it passes over or under
       if (A.on?.hub === i || B.on?.hub === i) continue; // a wheel's own crank rods
       const dx = B.x - A.x, dy = B.y - A.y, L2 = dx * dx + dy * dy || 1e-9;
       const t = Math.max(0, Math.min(1, ((p.x - A.x) * dx + (p.y - A.y) * dy) / L2));
@@ -357,6 +359,7 @@ export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic 
     if (p.fig && p.fig === q.fig) continue;
     if (p.body && p.body === q.body) continue;
     if (p.on?.hub === j || q.on?.hub === i) continue;
+    if ((p.layer || 0) !== (q.layer || 0)) continue;
     const dx = p.x - q.x, dy = p.y - q.y, d = Math.hypot(dx, dy);
     if (d >= p.r + q.r || d < 1e-6) continue;
     const vn = -contact(i, dx / d, dy / d, p.r + q.r - d, { node: j }, muOf(nodeMat(p), nodeMat(q)));

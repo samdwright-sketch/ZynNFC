@@ -423,6 +423,7 @@ addEventListener('keydown', (e) => {
   if ((k === 'delete' || k === 'backspace') && editing()) { record(); if (sel.size) removeNodes(sel); else if (selLink >= 0) { model.links.splice(selLink, 1); selLink = -1; } return; }
   if (k === 'g') { snapOn = !snapOn; syncChrome(); return; }
   if (k === 'z') { fit(); return; }
+  if ((k === 'pageup' || k === 'pagedown') && editing() && sel.size) { e.preventDefault(); record(); shiftLayer(sel, k === 'pageup' ? 1 : -1); return; }
   if (k === '[' || k === ',') { nudgeSpeed(-1); return; }
   if (k === ']' || k === '.') { nudgeSpeed(1); return; }
   if (k === '\\') { setSpeed(1); return; }
@@ -487,6 +488,7 @@ function nodeItems(i) {
   if (p.r) items.push(matItem(p));
   items.push({ sep: 1 },
     { ic: 'mass', t: p.kg != null ? `Mass ${+(p.kg * 1000).toFixed(2)} g…` : 'Exact mass…', fn: async () => { const v = await ask('Mass in grams (blank: a plain joint)', p.kg != null ? +(p.kg * 1000).toFixed(3) : ''); if (v === null) return; if (v === '' ) delete p.kg; else if (+v > 0) { p.kg = +v / 1000; delete p.mass; } } },
+    ...layerItems(family(i), p.layer || 0), { sep: 1 },
     ...(isFlat() ? [{ ic: 'air', t: 'Floats (no table friction)', on: !!p.float, fn: () => { if (p.float) delete p.float; else p.float = true; } }] : []),
     { ic: 'trace', t: p.trace ? 'Stop tracing' : 'Trace path', fn: () => { if (p.trace) delete p.trace; else p.trace = true; } },
     ...(p.r ? [{ ic: 'air', t: `Drag Cd ${p.cd ?? 0.5}…`, fn: async () => { const v = await ask('Drag coefficient Cd (sphere 0.47, cube 1.05, bolt 0.3)', p.cd ?? 0.5); if (v !== null && +v >= 0) p.cd = +v; } }] : []),
@@ -530,6 +532,7 @@ function selItems() {
     { ic: 'pin', t: 'Pin all', fn: () => sel.forEach((i) => { model.nodes[i].pin = true; }) },
     { ic: 'node', t: 'Free all', fn: () => sel.forEach((i) => { const p = model.nodes[i]; p.pin = p.roller = p.rail = false; }) },
     { ic: 'rod', t: 'Brace (rods between neighbours)', fn: brace },
+    ...layerItems(sel, model.nodes[[...sel][0]]?.layer || 0),
     { ic: 'material', t: 'Material…', fn: () => matItems(null, (m) => { sel.forEach((i) => { if (model.nodes[i].r && !model.nodes[i].fig) model.nodes[i].mat = m; });
       for (const l of model.links) if (l.path.every((j) => sel.has(j)) && LINK_TYPES[l.type].mat && l.type !== 'rod') { if (m === LINK_TYPES[l.type].mat) delete l.mat; else l.mat = m; } }) },
     { ic: 'bridge', t: 'Set strength…', fn: async () => { const v = await ask('Snaps above N (0 = never)', 0); if (v === null) return;
@@ -905,8 +908,10 @@ function draw() {
     ctx.beginPath(); vs.forEach((j, n) => { const [x, y] = toS(model.nodes[j].x, model.nodes[j].y); n ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }); ctx.closePath(); ctx.fill();
   }
 
+  layerScan(); const baseA = ctx.globalAlpha;
   model.links.forEach((l, k) => {
     if (l.hidden || l.bone) return;
+    ctx.globalAlpha = baseA * fadeOf(model.nodes[l.path[0]].layer);
     if (LINK_TYPES[l.type].torsion) { drawBend(l); return; }
     if (LINK_TYPES[l.type].leafy) { stock({ ...LINK_TYPES.leaf, thick: Math.max(0.05, (l.t || 1.2) / 10), color: MATERIALS[l.mat]?.color || LINK_TYPES.leaf.color }, toS(model.nodes[l.path[0]].x, model.nodes[l.path[0]].y), toS(model.nodes[l.path[1]].x, model.nodes[l.path[1]].y)); return; }
     const T0 = LINK_TYPES[l.type], T = l.mat && l.mat !== T0.mat ? { ...T0, color: MATERIALS[l.mat].color } : T0, F = linkForce(model, l);
@@ -942,11 +947,13 @@ function draw() {
     }
   });
 
+  ctx.globalAlpha = baseA;
   for (const [fig, f] of Object.entries(model.figs)) drawFigure(fig, f);
 
   model.nodes.forEach((p, i) => {
     const [x, y] = toS(p.x, p.y);
     if (p.hide) return;
+    ctx.globalAlpha = baseA * fadeOf(p.layer);
     if (p.shape) { drawProp(p); }
     else if (p.leaf && !p.pin && !p.magnet && !p.mass) { if (sel.has(i)) { ctx.fillStyle = COL.ink; ctx.beginPath(); ctx.arc(x, y, 1.5, 0, 7); ctx.fill(); } }
     else if (p.body) { if (!p.core) { supportGlyph(p, x, y); ctx.fillStyle = COL.ink; ctx.beginPath(); ctx.arc(x, y, 1.5, 0, 7); ctx.fill(); } }
@@ -973,7 +980,10 @@ function draw() {
       if (R > 0.05) { const sc = Math.min(55, 10 + R * 0.35) / R; arrow(x - p.rx * sc, y - p.ry * sc, x, y, COL.react, 1.5); label(x - p.rx * sc, y - p.ry * sc + (p.ry > 0 ? -9 : 9), R.toFixed(1), COL.react); }
     }
     if (sel.has(i)) { ctx.strokeStyle = COL.sel; ctx.lineWidth = 1; ctx.strokeRect(x - 5.5, y - 5.5, 11, 11); }
+    if (p.layer && !p.body && !p.pin && view.s > 3) label(x + 10, y + 10, `L${p.layer}`, COL.muted); // which layer it rides on
+    else if (p.layer && p.core) label(x, y, `L${p.layer}`, COL.muted);
   });
+  ctx.globalAlpha = baseA;
 
   // gestures
   if (beltFrom >= 0 && model.nodes[beltFrom]) { const p = model.nodes[beltFrom], [x, y] = toS(p.x, p.y); ctx.strokeStyle = COL.sel; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.arc(x, y, p.wheel.R * view.s + 4, 0, 7); ctx.stroke(); ctx.setLineDash([]); }
@@ -1018,6 +1028,16 @@ function setView(v) {
   turn = { from, to: v, t0: performance.now() };
   setTimeout(() => { if (v === 'front') delete model.view; else model.view = v; syncChrome(); }, TURN_MS / 2);
 }
+// Layers: parts on different layers don't touch; one passes over or under the other.
+// Seen from the top or front, higher layers are nearer you; from the bottom or back, lower ones are.
+const facing = () => vw().mirror ? -1 : 1;
+let nearLayer = 0, anyLayers = false;
+function layerScan() { let hi = -Infinity; anyLayers = false; for (const p of model.nodes) { const L = (p.layer || 0) * facing(); if (p.layer) anyLayers = true; if (L > hi) hi = L; } nearLayer = hi === -Infinity ? 0 : hi; }
+const fadeOf = (L) => anyLayers ? Math.max(0.3, 1 - 0.3 * (nearLayer - (L || 0) * facing())) : 1;
+function withBodies(set) { const out = new Set(set); for (const i of set) { const b = model.nodes[i]?.body; if (b) model.nodes.forEach((q, j) => { if (q.body === b) out.add(j); }); } return out; }
+function shiftLayer(set, d) { for (const i of withBodies(set)) { const p = model.nodes[i], L = (p.layer || 0) + d; if (L) p.layer = L; else delete p.layer; } }
+const layerItems = (set, L) => [{ hd: `Layer ${L}` },
+  { ic: 'board', t: 'Up a layer', k: 'PgUp', fn: () => shiftLayer(set, 1) }, { ic: 'board', t: 'Down a layer', k: 'PgDn', fn: () => shiftLayer(set, -1) }];
 function viewItems() {
   const cur = model.view || 'front';
   return [{ hd: 'Look from' }, ...Object.entries(VIEWS).map(([k, v]) => ({ ic: 'fit', t: v.label, k: v.flat ? 'table' : 'side', on: k === cur, fn: () => setView(k) })),
@@ -1049,7 +1069,8 @@ function drawTraces() {
     ctx.fillStyle = '#ffd166'; ctx.beginPath(); ctx.arc(tx, ty, 2.5, 0, 7); ctx.fill();
     const end = t.pts[t.pts.length - 1], [ex, ey] = toS(...end);
     const share = E0 > 1e-4 ? ` · ${(100 * t.kemax / E0).toFixed(1)}% of ${fmtJ(E0)}` : '';
-    const txt = `${(t.vmax / 100).toFixed(2)} m/s · ↔ ${fmtL(t.land ?? end[0] - t.x0)}${t.land != null ? ' landed' : ''} · ↑ ${fmtL(t.y0 - t.ymin)}${share}`;
+    const txt = isFlat() ? `${(t.vmax / 100).toFixed(2)} m/s top · ${fmtL(t.pts.reduce((d, q, n) => n ? d + Math.hypot(q[0] - t.pts[n - 1][0], q[1] - t.pts[n - 1][1]) : 0, 0))} travelled${share}` // from above: no up, no landing
+      : `${(t.vmax / 100).toFixed(2)} m/s · ↔ ${fmtL(t.land ?? end[0] - t.x0)}${t.land != null ? ' landed' : ''} · ↑ ${fmtL(t.y0 - t.ymin)}${share}`;
     ctx.font = '10px "Space Mono", monospace'; const tw = ctx.measureText(txt).width;
     label(Math.max(tw / 2 + 4, Math.min(cv.clientWidth - tw / 2 - 4, ex)), ey - 12, txt, '#ffd166');
   }

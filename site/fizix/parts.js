@@ -228,6 +228,13 @@ export function wheel(m, x, y, R, o = {}) {
 // A joint riding a wheel's rim at angle phi (radians, clockwise from +x).
 export const rim = (m, hub, rr, phi) => { const h = m.nodes[hub]; return m.n(h.x + rr * Math.cos(phi), h.y + rr * Math.sin(phi), { on: { hub, rr, phi } }); };
 
+// A walled rink, w by h half-sizes, pinned rods on layer 0.
+function rink(m, w, h, layers = [0]) {
+  for (const layer of layers) { // a wall on each layer: it stands taller than anything on them
+    const c = [[-w, -h], [w, -h], [w, h], [-w, h]].map(([x, y]) => m.n(x, y, { pin: true, ...(layer ? { layer } : {}) }));
+    c.forEach((a, i) => m.l('rod', [a, c[(i + 1) % 4]]));
+  }
+}
 // Bridge with approach decks, pins at both banks. breakAt makes it a test.
 function bridgeOver(m, span, panels, breakAt) {
   const half = span / 2, w = span / panels, h = w * 0.85, deck = [], top = [];
@@ -380,6 +387,28 @@ export const PRESETS = [
     // theory says it dips F L³ / 3EI = 0.196 × 1000 / (3 × 98.4) = 0.66 cm.
     const m = model(); const js = leaf(m, -5, 0, 5, 0, { t: 1.5, w: 10 });
     m.nodes[js[js.length - 1]].kg = 0.02; return m; } },
+  // From above: these run in the top view, where gravity presses parts onto the table.
+  { group: 'From above', id: 'puck', name: 'Air hockey', make() {
+    // A puck kicked off a fixed magnet on a floating (frictionless) table. Change the table to felt and it stops.
+    const m = model(); m.view = 'top'; m.table = 'float';
+    rink(m, 15, 8);
+    m.n(-14, 0.8, { pin: true, magnet: 0.06 });
+    m.n(-12.2, 0, { r: 1.5, kg: 0.02, mat: 'teflon', magnet: 0.06, bounce: 0.9, trace: true });
+    return m; } },
+  { group: 'From above', id: 'crankslide', name: 'Crank and slider on the bed', make() {
+    // A motor crank drags a PLA block back and forth across wood. The table's friction is what the motor fights.
+    const m = model(); m.view = 'top'; m.table = 'wood';
+    const hub = wheel(m, 0, 0, 2, { pin: true, mass: 0.05, motor: 1, rpm: 30, tmax: 50 });
+    const c = rim(m, hub, 2, 0), b = m.n(9, 0, { track: 0, r: 0.8, kg: 0.05, mat: 'pla', trace: true });
+    m.l('rod', [c, b]); return m; } },
+  { group: 'From above', id: 'overpass', name: 'Over and under', make() {
+    // Two pucks, two layers. The bridge (layer 1) stops the top puck; the bottom puck slides under it to the wall.
+    const m = model(); m.view = 'top'; m.table = 'float';
+    rink(m, 15, 8, [0, 1]);
+    const a = m.n(2, -8, { pin: true, layer: 1 }), b = m.n(2, 8, { pin: true, layer: 1 }); m.l('rod', [a, b]);
+    m.n(-14, -3, { pin: true, magnet: 0.06 }); m.n(-12.2, -3, { r: 1.2, kg: 0.02, mat: 'teflon', magnet: 0.06, bounce: 0.9, trace: true });
+    m.n(-14, 3, { pin: true, magnet: 0.06, layer: 1 }); m.n(-12.2, 3, { r: 1.2, kg: 0.02, mat: 'teflon', magnet: 0.06, layer: 1, bounce: 0.9, trace: true });
+    return m; } },
   { group: 'Mechanisms', id: 'rackpinion', name: 'Rack and pinion lift', make() {
     // A motor turns a 1.5 cm pinion; the rack rides a vertical rail and lifts 200 g.
     const m = model();
