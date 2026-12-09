@@ -136,7 +136,10 @@ export function energy(m) {
 }
 export const keOf = (p) => 0.5 * massOf(p) * ((p.vx || 0) ** 2 + (p.vy || 0) ** 2) / 1e4;
 
-export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic = false, air = false } = {}) {
+// flat: seen from above or below. Gravity points into the table, so nothing falls on screen;
+// instead every part drags on the table (Coulomb, mu·g) unless it floats or the table is 'float'.
+export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic = false, air = false, flat = false } = {}) {
+  const press = gravity && flat; if (flat) gravity = false;
   const nodes = m.nodes, N = nodes.length, figs = m.figs || {};
   const fx = new Float64Array(N), fy = new Float64Array(N), tq = new Float64Array(N);
   const frozen = (p) => p.held || (!dynamic && p.prop);
@@ -333,7 +336,7 @@ export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic 
   }
   for (const i of cols) {
     const p = nodes[i];
-    if (m.ground != null) { const pen = p.y + p.r - m.ground; if (pen > 0) contact(i, 0, -1, pen, null, muOf(nodeMat(p), m.groundMat || 'concrete')); }
+    if (m.ground != null && !flat) { const pen = p.y + p.r - m.ground; if (pen > 0) contact(i, 0, -1, pen, null, muOf(nodeMat(p), m.groundMat || 'concrete')); }
     for (const link of m.links) {
       if (!LINK_TYPES[link.type].rigid || link.bone || link.ghost || link.path.length !== 2) continue; // ghost: beside the path, not in it
       const [a, b] = link.path;
@@ -397,6 +400,10 @@ export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic 
     const mi = massOf(p);
     p.vx = ((p.vx || 0) + fx[i] / mi * dt * scale) * damping;
     p.vy = ((p.vy || 0) + fy[i] / mi * dt * scale) * damping;
+    if (press && !p.float && m.table !== 'float') { // the table holds it back, never pushes it backwards
+      const mu = muOf(nodeMat(p), m.table || 'wood') * (p.wheel || p.roll ? 0.03 : 1), v = Math.hypot(p.vx, p.vy), dv = mu * G * dt * scale;
+      if (v <= dv) p.vx = p.vy = 0; else { p.vx *= 1 - dv / v; p.vy *= 1 - dv / v; }
+    }
     p.x += p.vx * dt; p.y += p.vy * dt;
     if (p.roll && !p.wheel) p.ang = (p.ang || 0) + p.vx * dt / p.r;
     vmax = Math.max(vmax, Math.hypot(p.vx, p.vy));
