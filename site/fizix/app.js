@@ -8,6 +8,7 @@ import { MATERIALS, nodeMat } from './materials.js';
 import { step, stableDt, linkForce, linkLength, prepRope, ropeTensions, energy, keOf, bandRest, bendAngle, bendTorque } from './sim.js';
 import { icon } from './icons.js';
 
+import { VIEWS, camAt, drawLattice, drawGyro } from './view3d.js';
 const $ = (id) => document.getElementById(id);
 const cv = $('cv'), ctx = cv.getContext('2d');
 const STORE = 'fizix:v1';
@@ -17,6 +18,11 @@ const COL = { tension: '#7fd4ff', compress: '#ff8a7a', react: '#9cff8a', push: '
 let model = blank(), drawn = [];
 let tool = 'select', playing = false, playSave = null, gravity = true, showForces = true, snapOn = true, air = false;
 let view = { x: 0, y: 0, s: 8 };
+let turn = null, gyroHit = null; // a view change in progress: { from, to, t0 }
+const TURN_MS = 1600;
+const SPEEDS = [1 / 64, 1 / 32, 1 / 16, 1 / 8, 1 / 4, 1 / 2, 1, 2, 4, 8];
+let speed = 1, rate = 1; // the speed asked for, and the one running (eases toward it)
+const vw = () => VIEWS[model.view || 'front'], isFlat = () => vw().flat, mir = () => vw().mirror ? -1 : 1;
 let sel = new Set(), selLink = -1, drag = null, ropePath = null, bodyPts = null, hover = null, hoverTg = null, clip = null, mods = {};
 const groupPick = TOOLS.map((g) => g[0].id); // the tool each rail flyout shows
 
@@ -33,7 +39,7 @@ function addLink(type, path, o = {}) { const l = { type, path, ...o }; l.rest = 
 const builder = () => ({ nodes: model.nodes, links: model.links, figs: model.figs, n: (x, y, o) => addNode(x, y, o), l: (t, p, o) => addLink(t, p, o) });
 function load(data) {
   model = { nodes: data.nodes.map((p) => ({ vx: 0, vy: 0, ...p })), links: data.links.map((l) => ({ ...l, path: [...l.path] })),
-    ground: data.ground ?? null, ...(data.groundMat ? { groundMat: data.groundMat } : {}), figs: clone(data.figs || {}), meshes: clone(data.meshes || []), belts: clone(data.belts || []), racks: clone(data.racks || []).map(({ slip, ...g }) => g) };
+    ...(data.view ? { view: data.view } : {}), ...(data.table ? { table: data.table } : {}), ground: data.ground ?? null, ...(data.groundMat ? { groundMat: data.groundMat } : {}), figs: clone(data.figs || {}), meshes: clone(data.meshes || []), belts: clone(data.belts || []), racks: clone(data.racks || []).map(({ slip, ...g }) => g) };
   for (const p of model.nodes) if (p.wheel) { p.wheel = { ...p.wheel, ang: 0, w: 0 }; }
   for (const p of model.nodes) if (p.slider) { p.rail = true; delete p.slider; }
   snapshot();
@@ -43,7 +49,7 @@ function load(data) {
 function serialize() {
   return {
     nodes: model.nodes.map(({ vx, vy, rx, ry, contact, held, ang, ...p }, i) => ({ ...p, ...(p.wheel ? { wheel: { ...p.wheel, ang: 0, w: 0, torque: undefined } } : {}), x: +drawn[i][0].toFixed(2), y: +drawn[i][1].toFixed(2) })),
-    links: model.links.map(({ spans, wraps, ...l }) => ({ ...l, rest: +l.rest.toFixed(2) })), ground: model.ground, groundMat: model.groundMat, figs: model.figs,
+    links: model.links.map(({ spans, wraps, ...l }) => ({ ...l, rest: +l.rest.toFixed(2) })), ground: model.ground, groundMat: model.groundMat, view: model.view, table: model.table, figs: model.figs,
     meshes: model.meshes, belts: model.belts, racks: (model.racks || []).map(({ slip, ...g }) => g),
   };
 }
@@ -136,8 +142,8 @@ function ask(text, value = '') {
 // ---------- View ----------
 function resize() { const r = cv.getBoundingClientRect(), d = devicePixelRatio || 1; cv.width = r.width * d; cv.height = r.height * d; ctx.setTransform(d, 0, 0, d, 0, 0); }
 const W = () => cv.clientWidth, H = () => cv.clientHeight;
-const toS = (x, y) => [(x - view.x) * view.s + W() / 2, (y - view.y) * view.s + H() / 2];
-const toW = (sx, sy) => [(sx - W() / 2) / view.s + view.x, (sy - H() / 2) / view.s + view.y];
+const toS = (x, y) => [(x - view.x) * view.s * mir() + W() / 2, (y - view.y) * view.s + H() / 2];
+const toW = (sx, sy) => [(sx - W() / 2) / view.s * mir() + view.x, (sy - H() / 2) / view.s + view.y];
 function fit() {
   if (!model.nodes.length) { view = { x: 0, y: 0, s: 8 }; return; }
   let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
@@ -185,6 +191,7 @@ function resolve(tg) {
 }
 
 // ---------- Pointer ----------
+const onGyro = (sx, sy) => gyroHit && Math.hypot(sx - gyroHit.x, sy - gyroHit.y) <= gyroHit.r;
 const pos = (e) => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
 let press = null;
 const editing = () => !playing;
@@ -192,8 +199,9 @@ const editing = () => !playing;
 cv.addEventListener('pointerdown', (e) => {
   hideMenus(); mods = { shift: e.shiftKey, alt: e.altKey };
   if (e.button === 2) return;
-  cv.setPointerCapture(e.pointerId);
   const [sx, sy] = pos(e);
+  if (onGyro(sx, sy)) { const cx = e.clientX, cy = e.clientY; setTimeout(() => showItems(viewItems(), cx - 200, cy - 260)); return; }
+  cv.setPointerCapture(e.pointerId);
   press = { sx, sy, t: Date.now(), moved: false, timer: e.pointerType !== 'mouse' ? setTimeout(() => { if (press && !press.moved) { drag = null; openMenu(e.clientX, e.clientY, sx, sy); press = null; } }, 500) : 0 };
   if (e.button === 1 || tool === 'pan') { drag = { kind: 'pan', sx, sy, vx: view.x, vy: view.y }; return; }
   const i = nodeAt(sx, sy), T = tool;
@@ -345,9 +353,9 @@ cv.addEventListener('pointermove', (e) => {
   hoverTg = drawing && editing() ? target(sx, sy, drag?.a ?? (ropePath ? ropePath[ropePath.length - 1] : -1)) : null;
   if (!drag) return;
   drag.cur = [sx, sy];
-  if (drag.kind === 'pan') { view.x = drag.vx - (sx - drag.sx) / view.s; view.y = drag.vy - (sy - drag.sy) / view.s; }
+  if (drag.kind === 'pan') { view.x = drag.vx - (sx - drag.sx) / view.s * mir(); view.y = drag.vy - (sy - drag.sy) / view.s; }
   if (drag.kind === 'move') {
-    let dx = (sx - drag.sx) / view.s, dy = (sy - drag.sy) / view.s;
+    let dx = (sx - drag.sx) / view.s * mir(), dy = (sy - drag.sy) / view.s;
     if (snapOn && !e.altKey && editing()) { const o = drag.orig.get(drag.anchor); dx = Math.round(o[0] + dx) - o[0]; dy = Math.round(o[1] + dy) - o[1]; }
     drag.delta = [dx, dy];
     if (editing()) {
@@ -415,6 +423,10 @@ addEventListener('keydown', (e) => {
   if ((k === 'delete' || k === 'backspace') && editing()) { record(); if (sel.size) removeNodes(sel); else if (selLink >= 0) { model.links.splice(selLink, 1); selLink = -1; } return; }
   if (k === 'g') { snapOn = !snapOn; syncChrome(); return; }
   if (k === 'z') { fit(); return; }
+  if (k === '[' || k === ',') { nudgeSpeed(-1); return; }
+  if (k === ']' || k === '.') { nudgeSpeed(1); return; }
+  if (k === '\\') { setSpeed(1); return; }
+  if (k === 'tab') { e.preventDefault(); if (turn) return; const ks = ['front', 'top', 'back', 'bottom']; setView(ks[(ks.indexOf(model.view || 'front') + (e.shiftKey ? 3 : 1)) % 4]); return; }
   const t = TOOLS.flat().find((x) => x.key === k); if (t) setTool(t.id);
 });
 addEventListener('keyup', (e) => { mods = { shift: e.shiftKey, alt: e.altKey }; });
@@ -423,7 +435,7 @@ addEventListener('keyup', (e) => { mods = { shift: e.shiftKey, alt: e.altKey }; 
 function hideMenus() { for (const id of ['menu', 'fly', 'lib']) $(id).style.display = 'none'; }
 function showPop(el, x, y, display = 'block') {
   el.style.display = display; const r = el.getBoundingClientRect();
-  el.style.left = Math.min(x, innerWidth - r.width - 4) + 'px'; el.style.top = Math.min(y, innerHeight - r.height - 4) + 'px';
+  el.style.left = Math.max(4, Math.min(x, innerWidth - r.width - 4)) + 'px'; el.style.top = Math.max(4, Math.min(y, innerHeight - r.height - 4)) + 'px';
 }
 function groupSel(on) {
   if (!sel.size) return;
@@ -475,6 +487,7 @@ function nodeItems(i) {
   if (p.r) items.push(matItem(p));
   items.push({ sep: 1 },
     { ic: 'mass', t: p.kg != null ? `Mass ${+(p.kg * 1000).toFixed(2)} g…` : 'Exact mass…', fn: async () => { const v = await ask('Mass in grams (blank: a plain joint)', p.kg != null ? +(p.kg * 1000).toFixed(3) : ''); if (v === null) return; if (v === '' ) delete p.kg; else if (+v > 0) { p.kg = +v / 1000; delete p.mass; } } },
+    ...(isFlat() ? [{ ic: 'air', t: 'Floats (no table friction)', on: !!p.float, fn: () => { if (p.float) delete p.float; else p.float = true; } }] : []),
     { ic: 'trace', t: p.trace ? 'Stop tracing' : 'Trace path', fn: () => { if (p.trace) delete p.trace; else p.trace = true; } },
     ...(p.r ? [{ ic: 'air', t: `Drag Cd ${p.cd ?? 0.5}…`, fn: async () => { const v = await ask('Drag coefficient Cd (sphere 0.47, cube 1.05, bolt 0.3)', p.cd ?? 0.5); if (v !== null && +v >= 0) p.cd = +v; } }] : []),
     { ic: 'track', t: p.track != null ? `Slides at ${p.track}°…` : 'Slide along a line…', fn: async () => { const v = await ask('Track angle in degrees, clockwise from right (blank: none)', p.track ?? 0); if (v === null) return; p.pin = p.roller = p.rail = false; if (v === '') delete p.track; else p.track = +v; } });
@@ -539,8 +552,9 @@ function emptyItems(sx, sy) {
     { ic: 'person', t: 'SAM here', fn: () => placePerson(x, y) },
     { ic: 'library', t: 'Machines…', fn: () => openLib() },
     { ic: 'fit', t: 'Fit view', k: 'Z', fn: fit },
-    { ic: 'ground', t: model.ground == null ? 'Add ground' : 'Remove ground', fn: toggleGround },
-    ...(model.ground != null ? [{ ic: 'material', t: `${matLabel(model.groundMat || 'concrete')}…`, fn: () => matItems(model.groundMat || 'concrete', (m) => { if (m === 'concrete') delete model.groundMat; else model.groundMat = m; }, true) }] : [])];
+    { ic: 'gravity', t: `View: ${vw().label}…`, k: 'Tab', fn: () => viewItems() },
+    ...(isFlat() ? [] : [{ ic: 'ground', t: model.ground == null ? 'Add ground' : 'Remove ground', fn: toggleGround },
+    ...(model.ground != null ? [{ ic: 'material', t: `${matLabel(model.groundMat || 'concrete')}…`, fn: () => matItems(model.groundMat || 'concrete', (m) => { if (m === 'concrete') delete model.groundMat; else model.groundMat = m; }, true) }] : [])])];
 }
 // Rebuild SAM at a new size where his feet are, keeping his walk.
 function resizeSam(fig, size) {
@@ -710,7 +724,7 @@ function zigzag(ax, ay, bx, by) {
   ctx.lineTo(bx, by); ctx.stroke();
 }
 function grid(w, h) {
-  const [x0, y0] = toW(0, 0), [x1, y1] = toW(w, h);
+  const [gx0, y0] = toW(0, 0), [gx1, y1] = toW(w, h), x0 = Math.min(gx0, gx1), x1 = Math.max(gx0, gx1); // mirrored views run right to left
   if (view.s >= 5) {
     ctx.fillStyle = 'rgba(160,200,240,.22)';
     for (let x = Math.floor(x0); x <= x1; x++) for (let y = Math.floor(y0); y <= y1; y++) { if (x % 10 === 0 || y % 10 === 0) continue; const [sx, sy] = toS(x, y); ctx.fillRect(sx - 0.6, sy - 0.6, 1.2, 1.2); }
@@ -725,7 +739,7 @@ function grid(w, h) {
   ctx.fillStyle = COL.muted; ctx.font = '10px "Space Mono", monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'bottom'; ctx.fillText('10 cm', bx + L + 6, by + 2);
 }
 function drawGround(w) {
-  if (model.ground == null) return;
+  if (model.ground == null || isFlat()) return;
   const [, gy] = toS(0, model.ground);
   ctx.strokeStyle = COL.ink; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(w, gy); ctx.stroke();
   const gm = MATERIALS[model.groundMat || 'concrete'];
@@ -870,7 +884,16 @@ function sceneryPins() {
 function draw() {
   const w = W(), h = H(), scenery = sceneryPins();
   ctx.clearRect(0, 0, w, h);
-  grid(w, h); drawGround(w);
+  const tt = turn ? Math.min(1, (performance.now() - turn.t0) / TURN_MS) : 0;
+  if (turn && tt >= 1) turn = null;
+  const q = turn ? camAt(turn.from, turn.to, tt) : vw().q;
+  if (isFlat() && model.table !== 'float') { ctx.fillStyle = MATERIALS[model.table || 'wood'].color; ctx.globalAlpha = 0.06; ctx.fillRect(0, 0, w, h); ctx.globalAlpha = 1; }
+  if (turn) { // the swing: cubes rise out of the grid, the camera loops round, and they flatten back into squares
+    const [ox, oy] = toS(Math.floor(view.x / 10) * 10, Math.floor(view.y / 10) * 10);
+    drawLattice(ctx, w, h, q, 10 * view.s, ox, oy, Math.sin(Math.PI * tt));
+    ctx.globalAlpha = Math.max(0, Math.abs(1 - 2 * tt) * 1.6 - 0.6); // the drawing fades out and back in
+  } else grid(w, h);
+  drawGround(w);
   for (const p of model.nodes) if (p.wheel && !p.shape) drawWheel(p);
   for (const g of model.belts || []) drawBelt(g);
   for (const g of model.racks || []) drawRack(g);
@@ -984,6 +1007,28 @@ function draw() {
   }
 }
 
+function drawOverlay() {
+  ctx.globalAlpha = 1;
+  const q = turn ? camAt(turn.from, turn.to, Math.min(1, (performance.now() - turn.t0) / TURN_MS)) : vw().q;
+  gyroHit = drawGyro(ctx, W() - 34, H() - 44, 18, q, gravity, (turn ? VIEWS[turn.to] : vw()).label.toUpperCase());
+}
+// Change view. The drawing swaps at the midpoint of the swing, mirrored or not.
+function setView(v) {
+  const from = model.view || 'front'; if (v === from || turn) return;
+  turn = { from, to: v, t0: performance.now() };
+  setTimeout(() => { if (v === 'front') delete model.view; else model.view = v; syncChrome(); }, TURN_MS / 2);
+}
+function viewItems() {
+  const cur = model.view || 'front';
+  return [{ hd: 'Look from' }, ...Object.entries(VIEWS).map(([k, v]) => ({ ic: 'fit', t: v.label, k: v.flat ? 'table' : 'side', on: k === cur, fn: () => setView(k) })),
+    ...(isFlat() ? [{ sep: 1 }, { hd: 'Table' },
+      { ic: 'air', t: 'Floating (no friction)', on: model.table === 'float', fn: () => { model.table = 'float'; } },
+      { ic: 'material', t: `On ${matLabel(model.table && model.table !== 'float' ? model.table : 'wood')}…`, on: model.table !== 'float', fn: () => matItems(model.table && model.table !== 'float' ? model.table : 'wood', (m) => { model.table = m; }, true) }] : [])];
+}
+function speedLabel(s) { return s >= 1 ? `${s}×` : `1/${Math.round(1 / s)}×`; }
+function setSpeed(s) { speed = s; $('speed').textContent = speedLabel(s); }
+function nudgeSpeed(d) { const i = SPEEDS.indexOf(speed); setSpeed(SPEEDS[Math.max(0, Math.min(SPEEDS.length - 1, i + d))]); }
+
 // ---------- Loop ----------
 let last = performance.now();
 function hold() {
@@ -1010,27 +1055,29 @@ function drawTraces() {
   }
 }
 function frame(now) {
-  const real = Math.min(1 / 30, (now - last) / 1000); last = now;
+  const wall = Math.min(1 / 30, (now - last) / 1000); last = now;
+  rate += (speed - rate) * Math.min(1, wall * 6); if (Math.abs(rate - speed) < speed * 0.01) rate = speed; // ease between speeds
+  const real = wall * (playing ? rate : 1);
   if (model.nodes.length) {
     const t0 = performance.now();
     if (playing) {
       const dt = stableDt(model, 100); let simT = 0;
-      while (simT < real && performance.now() - t0 < 12) { step(model, dt, { gravity, damping: 1, scale: 100, dynamic: true, air }); hold(); simT += dt; }
+      while (simT < real && performance.now() - t0 < 12) { step(model, dt, { gravity, damping: 1, scale: 100, dynamic: true, air, flat: isFlat() }); hold(); simT += dt; }
     } else {
       const dt = stableDt(model, 1);
-      for (let i = 0; i < 4000 && performance.now() - t0 < 8; i++) { step(model, dt, { gravity, damping: 0.9 }); hold(); }
+      for (let i = 0; i < 4000 && performance.now() - t0 < 8; i++) { step(model, dt, { gravity, damping: 0.9, flat: isFlat() }); hold(); }
     }
   }
   if (playing) for (const [i, t] of traces) {
     const p = model.nodes[i]; if (!p) continue;
     const last = t.pts[t.pts.length - 1]; if (Math.hypot(p.x - last[0], p.y - last[1]) > 0.2) t.pts.push([p.x, p.y]);
-    if (!p.contact) t.airT = (t.airT || 0) + 1 / 60; else if (t.airT > 0.05 && t.land == null) t.land = p.x - t.x0; // first touchdown after flight
+    if (!p.contact) t.airT = (t.airT || 0) + real; else if (t.airT > 0.05 && t.land == null) t.land = p.x - t.x0; // first touchdown after flight
     t.ymin = Math.min(t.ymin, p.y); t.vmax = Math.max(t.vmax, Math.hypot(p.vx || 0, p.vy || 0)); t.kemax = Math.max(t.kemax, keOf(p));
   }
-  draw(); inspectorLive();
+  draw(); drawOverlay(); inspectorLive();
   const en = model.nodes.length ? energy(model) : null;
   $('energy').textContent = en ? `${fmtJ(en.stored)} stored${playing ? ` · ${fmtJ(en.moving)} moving` : ''}` : '';
-  $('clock').textContent = playing ? `${(model.time || 0).toFixed(2)} s` : '';
+  $('clock').textContent = playing ? `${(model.time || 0).toFixed(2)} s${rate !== 1 ? ` · ${rate < 1 ? (1 / rate).toFixed(rate > 0.2 ? 1 : 0) + '× slow' : rate.toFixed(1) + '× fast'}` : ''}` : '';
   requestAnimationFrame(frame);
 }
 
@@ -1051,6 +1098,7 @@ function togglePlay() {
 }
 function toggleGround() { model.ground = model.ground == null ? GROUND_Y : null; syncChrome(); }
 function syncChrome() {
+  $('viewBtn').textContent = vw().label.toUpperCase();
   $('play').innerHTML = icon(playing ? 'stop' : 'play'); $('play').classList.toggle('on', playing);
   $('grav').classList.toggle('on', gravity); $('forces').classList.toggle('on', showForces); $('snap').classList.toggle('on', snapOn);
   $('groundBtn').classList.toggle('on', model.ground != null);
@@ -1059,7 +1107,7 @@ function syncChrome() {
 // Let a freshly opened machine find its loaded shape before it's shown (a cocked spring, a dropped candy).
 function settle(ms = 250) {
   const t0 = performance.now(), dt = stableDt(model, 1);
-  while (performance.now() - t0 < ms) for (let i = 0; i < 200; i++) step(model, dt, { gravity, damping: 0.9 });
+  while (performance.now() - t0 < ms) for (let i = 0; i < 200; i++) step(model, dt, { gravity, damping: 0.9, flat: isFlat() });
 }
 function save() { localStorage.setItem(STORE, JSON.stringify(serialize())); flash('save'); }
 function flash(id) { const b = $(id); b.classList.add('on'); setTimeout(() => b.classList.remove('on'), 400); }
@@ -1084,6 +1132,9 @@ $('air').onclick = () => { air = !air; $('air').classList.toggle('on', air); };
 $('groundBtn').onclick = toggleGround;
 $('unload').onclick = unload;
 $('fit').onclick = fit;
+$('speed').onclick = (e) => { e.stopPropagation(); const r = $('speed').getBoundingClientRect();
+  showItems([{ hd: 'Play speed' }, ...SPEEDS.slice().reverse().map((s) => ({ ic: 'play', t: speedLabel(s), k: s === 1 ? 'real time' : '', on: s === speed, fn: () => setSpeed(s) }))], r.left, r.top - 330); };
+$('viewBtn').onclick = (e) => { e.stopPropagation(); const r = $('viewBtn').getBoundingClientRect(); showItems(viewItems(), r.left, r.top - 260); };
 $('save').onclick = save;
 $('open').onclick = () => { const s = localStorage.getItem(STORE); if (s) { load(JSON.parse(s)); fit(); flash('open'); } };
 $('clear').onclick = () => { record(); load(blank()); };
@@ -1095,9 +1146,8 @@ $('pasteJson').onclick = async () => {
 };
 
 addEventListener('resize', resize);
+new ResizeObserver(resize).observe($('stage')); // the stage changes size with the chrome, not just the window
 resize(); renderRail(); syncChrome();
-const saved = localStorage.getItem(STORE);
-if (saved) { try { load(JSON.parse(saved)); } catch { load(blank()); } }
-else { const p = PRESETS.find((x) => x.id === 'bandlaunch'); load(p.make()); } // tool first: no SAM until asked for
+load(blank()); // everyone starts on a clean sheet; Open brings back their saved drawing
 fit();
 requestAnimationFrame(frame);
