@@ -11,6 +11,7 @@
 // Links can carry breakAt (N): past that, in Play, they snap.
 // Units: 1 grid square = 1 cm, forces in N, masses in kg (g = 9.81).
 
+import { curveAt } from './curves.js';
 import { MATERIALS } from './materials.js';
 
 // Office band sizes: flat length L (cm), width w and thickness t (mm).
@@ -357,6 +358,31 @@ export const PRESETS = [
     m.l('rod', [hubs[0].hub, hubs[1].hub]); m.l('rod', [hubs[0].hub, top]); m.l('rod', [hubs[1].hub, top]);
     m.nodes[hubs[0].hub].bear = { rot: hubs[0].spoke, sta: hubs[1].hub, motor: 1, rpm: 30, tmax: 60 };
     m.nodes[hubs[0].hub].trace = true;
+    return m; } },
+  // Curves: smooth fixed tracks from a formula. Drag their ends; tap one for its shape and numbers.
+  { group: 'Curves', id: 'brachisto', name: 'Race to the bottom (brachistochrone)', make() {
+    // Three frictionless pucks from the same start to the same finish. The straight ramp is shortest;
+    // the cycloid drops steeply first, dips below the finish and still wins. Each track is on its own layer.
+    const m = model(null); m.curves = [];
+    const A = [-25, -25], B = [25, 0];
+    ['line', 'parabola', 'cycloid'].forEach((kind, L) => {
+      m.curves.push({ kind, A, B, mat: 'ice', half: 0.2, ...(kind === 'parabola' ? { k: 8 } : {}), ...(L ? { layer: L } : {}) });
+      m.curves.push({ kind: 'line', A: B, B: [45, 0], mat: 'ice', half: 0.2, ...(L ? { layer: L } : {}) }, { kind: 'arc', A: [45, 0], B: [50, -5], k: 1.5, mat: 'wood', half: 0.2, ...(L ? { layer: L } : {}) });
+      const s = curveAt(m.curves[m.curves.length - 3], 0.004);
+      m.n(s.x + s.nx * 1.2, s.y + s.ny * 1.2, { r: 1, kg: 0.05, mat: 'teflon', trace: true, ...(L ? { layer: L } : {}) });
+    });
+    return m; } },
+  { group: 'Curves', id: 'tautochrone', name: 'All in good time (tautochrone)', make() {
+    // A cycloid bowl: let go from any height and you reach the bottom in the same time, π·√(R/g).
+    // Three frictionless pucks start high, middling and low (each on its own layer) and arrive together.
+    const m = model(null); m.curves = [];
+    const H = 20, W = Math.PI / 2 * H; // half a cycloid arch: its bottom is flat at (0, 0)
+    [0.02, 0.3, 0.6].forEach((u, L) => {
+      const lay = L ? { layer: L } : {};
+      m.curves.push({ kind: 'cycloid', A: [-W, -H], B: [0, 0], mat: 'ice', half: 0.2, ...lay }, { kind: 'cycloid', A: [W, -H], B: [0, 0], mat: 'ice', half: 0.2, ...lay });
+      const s = curveAt(m.curves[m.curves.length - 2], u);
+      m.n(s.x + s.nx * 1.2, s.y + s.ny * 1.2, { r: 1, kg: 0.05, mat: 'teflon', trace: true, ...lay });
+    });
     return m; } },
   { group: 'Levers', id: 'lever1', name: 'Class 1 lever',
     nodes: [n(-20, 0, { mass: 3 }), n(0, 0), n(10, 0, { mass: 6 }), n(0, 8, { pin: true })],

@@ -7,6 +7,7 @@ import { LINK_TYPES, TOOLS, PRESETS, BANDS, BODY_K, KMASS, stickman, anvil, boul
 import { MATERIALS, nodeMat } from './materials.js';
 import { step, stableDt, linkForce, linkLength, prepRope, ropeTensions, energy, keOf, bandRest, bendAngle, bendTorque, magAxis } from './sim.js';
 import { icon } from './icons.js';
+import { CURVES, curveGeom, curveNearest, formulaFn } from './curves.js';
 
 import { VIEWS, camAt, drawLattice, drawGyro } from './view3d.js';
 const $ = (id) => document.getElementById(id);
@@ -23,6 +24,7 @@ const TURN_MS = 1600;
 const SPEEDS = [1 / 64, 1 / 32, 1 / 16, 1 / 8, 1 / 4, 1 / 2, 1, 2, 4, 8];
 let speed = 1, rate = 1; // the speed asked for, and the one running (eases toward it)
 const vw = () => VIEWS[model.view || 'front'], isFlat = () => vw().flat, mir = () => vw().mirror ? -1 : 1;
+let selCurve = -1; // the curve picked, by index into model.curves
 let sel = new Set(), selLink = -1, drag = null, ropePath = null, bodyPts = null, hover = null, hoverTg = null, clip = null, mods = {};
 const groupPick = TOOLS.map((g) => g[0].id); // the tool each rail flyout shows
 
@@ -39,17 +41,17 @@ function addLink(type, path, o = {}) { const l = { type, path, ...o }; l.rest = 
 const builder = () => ({ nodes: model.nodes, links: model.links, figs: model.figs, n: (x, y, o) => addNode(x, y, o), l: (t, p, o) => addLink(t, p, o) });
 function load(data) {
   model = { nodes: data.nodes.map((p) => ({ vx: 0, vy: 0, ...p })), links: data.links.map((l) => ({ ...l, path: [...l.path] })),
-    ...(data.view ? { view: data.view } : {}), ...(data.table ? { table: data.table } : {}), ground: data.ground ?? null, ...(data.groundMat ? { groundMat: data.groundMat } : {}), figs: clone(data.figs || {}), meshes: clone(data.meshes || []), belts: clone(data.belts || []), racks: clone(data.racks || []).map(({ slip, ...g }) => g) };
+    ...(data.view ? { view: data.view } : {}), ...(data.table ? { table: data.table } : {}), ground: data.ground ?? null, ...(data.groundMat ? { groundMat: data.groundMat } : {}), figs: clone(data.figs || {}), curves: clone(data.curves || []), meshes: clone(data.meshes || []), belts: clone(data.belts || []), racks: clone(data.racks || []).map(({ slip, ...g }) => g) };
   for (const p of model.nodes) if (p.wheel) { p.wheel = { ...p.wheel, ang: 0, w: 0 }; }
   for (const p of model.nodes) if (p.slider) { p.rail = true; delete p.slider; }
   snapshot();
   for (const l of model.links) { if (l.rest == null) l.rest = restOf(l); else if (l.type === 'rope') prepRope(model, l, drawn); }
-  sel.clear(); selLink = -1; ropePath = null; traces = new Map(); renderInspector(); syncChrome();
+  sel.clear(); selLink = -1; selCurve = -1; ropePath = null; traces = new Map(); renderInspector(); syncChrome();
 }
 function serialize() {
   return {
     nodes: model.nodes.map(({ vx, vy, rx, ry, contact, held, ang, ...p }, i) => ({ ...p, ...(p.wheel ? { wheel: { ...p.wheel, ang: 0, w: 0, torque: undefined } } : {}), x: +drawn[i][0].toFixed(2), y: +drawn[i][1].toFixed(2) })),
-    links: model.links.map(({ spans, wraps, ...l }) => ({ ...l, rest: +l.rest.toFixed(2) })), ground: model.ground, groundMat: model.groundMat, view: model.view, table: model.table, figs: model.figs,
+    links: model.links.map(({ spans, wraps, ...l }) => ({ ...l, rest: +l.rest.toFixed(2) })), ground: model.ground, groundMat: model.groundMat, view: model.view, table: model.table, figs: model.figs, curves: model.curves,
     meshes: model.meshes, belts: model.belts, racks: (model.racks || []).map(({ slip, ...g }) => g),
   };
 }
@@ -149,9 +151,10 @@ const W = () => cv.clientWidth, H = () => cv.clientHeight;
 const toS = (x, y) => [(x - view.x) * view.s * mir() + W() / 2, (y - view.y) * view.s + H() / 2];
 const toW = (sx, sy) => [(sx - W() / 2) / view.s * mir() + view.x, (sy - H() / 2) / view.s + view.y];
 function fit() {
-  if (!model.nodes.length) { view = { x: 0, y: 0, s: 8 }; return; }
+  if (!model.nodes.length && !model.curves?.length) { view = { x: 0, y: 0, s: 8 }; return; }
   let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
   for (const p of model.nodes) { a = Math.min(a, p.x); b = Math.min(b, p.y); c = Math.max(c, p.x); d = Math.max(d, p.y); }
+  for (const cv of model.curves || []) { const [x0, y0, x1, y1] = curveGeom(cv).box; a = Math.min(a, x0); b = Math.min(b, y0); c = Math.max(c, x1); d = Math.max(d, y1); }
   view.x = (a + c) / 2; view.y = (b + d) / 2;
   const pad = Math.max(4, 0.25 * Math.max(c - a, d - b)); // small mechanisms fill the sheet too
   view.s = Math.max(2, Math.min(60, Math.min(W() / (c - a + 2 * pad), H() / (d - b + 2 * pad))));
@@ -161,6 +164,21 @@ function nodeAt(sx, sy, skip = -1) {
   let best = -1, bd = 13;
   model.nodes.forEach((p, i) => { if (i === skip || p.hide) return; const [x, y] = toS(p.x, p.y); const d = Math.hypot(x - sx, y - sy) - (p.r || 0) * view.s * 0.5; if (d < bd) { bd = d; best = i; } });
   return best;
+}
+// Curves: the end handles first (A and B), then the line itself.
+function curveEndAt(sx, sy) {
+  for (let k = (model.curves || []).length - 1; k >= 0; k--) for (const end of ['A', 'B']) {
+    const [x, y] = toS(...model.curves[k][end]); if (Math.hypot(x - sx, y - sy) < 9) return { k, end };
+  }
+  return null;
+}
+function curveAt(sx, sy) {
+  const [wx, wy] = toW(sx, sy);
+  for (let k = (model.curves || []).length - 1; k >= 0; k--) {
+    const c = model.curves[k], h = curveNearest(c, wx, wy, 12 / view.s);
+    if (h && h.d * view.s < 7 + (c.half ?? 0.3) * view.s) return k;
+  }
+  return -1;
 }
 function linkAt(sx, sy) {
   for (let k = model.links.length - 1; k >= 0; k--) {
@@ -210,6 +228,13 @@ cv.addEventListener('pointerdown', (e) => {
   if (e.button === 1 || tool === 'pan') { drag = { kind: 'pan', sx, sy, vx: view.x, vy: view.y }; return; }
   const i = nodeAt(sx, sy), T = tool;
   if (T === 'select') {
+    const ce = i < 0 && editing() ? curveEndAt(sx, sy) : null, ck = i < 0 && !ce && editing() && linkAt(sx, sy) == null ? curveAt(sx, sy) : -1;
+    if (ce || ck >= 0) { // grab a curve's end, or the whole curve
+      record(); sel.clear(); selLink = -1; selCurve = ce ? ce.k : ck; const c = model.curves[selCurve];
+      drag = ce ? { kind: 'curveEnd', ...ce } : { kind: 'curveMove', k: ck, sx, sy, A: [...c.A], B: [...c.B] };
+      renderInspector(); return;
+    }
+    selCurve = -1;
     if (i >= 0) {
       if (!sel.has(i)) { if (!e.shiftKey) sel.clear(); family(i).forEach((j) => sel.add(j)); selLink = -1; }
       startMove(sx, sy);
@@ -362,6 +387,11 @@ cv.addEventListener('pointermove', (e) => {
   hoverTg = drawing && editing() ? target(sx, sy, drag?.a ?? (ropePath ? ropePath[ropePath.length - 1] : -1)) : null;
   if (!drag) return;
   drag.cur = [sx, sy];
+  if (drag.kind === 'curveEnd' || drag.kind === 'curveMove') {
+    const c = model.curves[drag.k], snap = (v) => snapOn && !e.altKey ? Math.round(v) : +v.toFixed(2);
+    if (drag.kind === 'curveEnd') { const [x, y] = toW(sx, sy); c[drag.end] = [snap(x), snap(y)]; }
+    else { const dx = snap((sx - drag.sx) / view.s * mir()), dy = snap((sy - drag.sy) / view.s); c.A = [drag.A[0] + dx, drag.A[1] + dy]; c.B = [drag.B[0] + dx, drag.B[1] + dy]; }
+  }
   if (drag.kind === 'pan') { view.x = drag.vx - (sx - drag.sx) / view.s * mir(); view.y = drag.vy - (sy - drag.sy) / view.s; }
   if (drag.kind === 'move') {
     let dx = (sx - drag.sx) / view.s * mir(), dy = (sy - drag.sy) / view.s;
@@ -429,7 +459,7 @@ addEventListener('keydown', (e) => {
   if (k === 'enter' && playing) { model.fire = true; return; }
   if (k === 'escape') { ropePath = null; bodyPts = null; sel.clear(); selLink = -1; hideMenus(); renderInspector(); return; }
   if (k === 'enter') { finishRope(); finishBody(); return; }
-  if ((k === 'delete' || k === 'backspace') && editing()) { record(); if (sel.size) removeNodes(sel); else if (selLink >= 0) { model.links.splice(selLink, 1); selLink = -1; } return; }
+  if ((k === 'delete' || k === 'backspace') && editing()) { record(); if (selCurve >= 0) { model.curves.splice(selCurve, 1); selCurve = -1; return; } if (sel.size) removeNodes(sel); else if (selLink >= 0) { model.links.splice(selLink, 1); selLink = -1; } return; }
   if (k === 'g') { snapOn = !snapOn; syncChrome(); return; }
   if (k === 'z') { fit(); return; }
   if ((k === 'pageup' || k === 'pagedown') && editing() && sel.size) { e.preventDefault(); record(); shiftLayer(sel, k === 'pageup' ? 1 : -1); return; }
@@ -526,6 +556,24 @@ function nodeItems(i) {
   return items;
 }
 // Material list for a menu. pick(key) sets it; only ground surfaces for the ground.
+function curveKinds(pick, cur) {
+  return [{ hd: 'Curve shape' }, ...Object.keys(CURVES).map((k) => ({ ic: 'flex', t: CURVES[k].label, on: k === cur, fn: () => pick(k) }))];
+}
+function curveItems(k) {
+  const c = model.curves[k], d = CURVES[c.kind], num = async (key, text) => { const v = await ask(text, c[key] ?? d[key]); if (v !== null && v !== '' && Number.isFinite(+v)) c[key] = +v; };
+  const pt = (end) => async () => { const v = await ask(`End ${end}: x, y (cm)`, c[end].join(', ')); if (v === null) return; const [x, y] = v.split(/[ ,]+/).map(Number); if (Number.isFinite(x) && Number.isFinite(y)) c[end] = [x, y]; };
+  return [{ hd: `${d.label}` }, { hd: d.note },
+    { ic: 'flex', t: 'Shape…', fn: () => curveKinds((kind) => { c.kind = kind; delete c.k; delete c.e; }, c.kind) },
+    ...(d.k != null ? [{ ic: 'flex', t: `k = ${c.k ?? d.k} cm…`, fn: () => num('k', d.note) }] : []),
+    ...(d.e != null ? [{ ic: 'flex', t: `e = ${c.e ?? d.e}…`, fn: () => num('e', d.note) }] : []),
+    ...(c.kind === 'formula' ? [{ ic: 'flex', t: `y = ${c.expr ?? d.expr}…`, fn: async () => { const v = await ask('y = f(x), cm from A, y up', c.expr ?? d.expr); if (v === null) return; if (formulaFn(v)) c.expr = v; else flash('coords'); } }] : []),
+    { ic: 'node', t: `End A ${c.A.join(', ')}…`, fn: pt('A') }, { ic: 'node', t: `End B ${c.B.join(', ')}…`, fn: pt('B') },
+    { ic: 'undo', t: 'Swap ends', fn: () => { [c.A, c.B] = [c.B, c.A]; } },
+    { ic: 'material', t: `${matLabel(c.mat || 'wood')}…`, fn: () => matItems(c.mat || 'wood', (mt) => { c.mat = mt; }) },
+    { ic: 'board', t: `Thickness ${Math.round((c.half ?? 0.3) * 20)} mm…`, fn: async () => { const v = await ask('Thickness (mm)', Math.round((c.half ?? 0.3) * 20)); if (v !== null && +v > 0) c.half = +v / 20; } },
+    { ic: 'body', t: `Layer ${c.layer || 0}…`, fn: async () => { const v = await ask('Layer (parts only touch curves on their own layer)', c.layer || 0); if (v !== null && Number.isInteger(+v)) { if (+v) c.layer = +v; else delete c.layer; } } },
+    { sep: 1 }, { ic: 'clear', t: 'Delete', k: 'Del', fn: () => { model.curves.splice(k, 1); selCurve = -1; } }];
+}
 function matItems(cur, pick, groundOnly) {
   const ks = Object.keys(MATERIALS).filter((k) => groundOnly ? MATERIALS[k].ground : k !== 'flesh');
   return [{ hd: groundOnly ? 'Ground' : 'Material' }, ...ks.map((k) => ({ sw: MATERIALS[k].color, t: MATERIALS[k].label, k: 'μ ' + MATERIALS[k].mu, on: k === cur, fn: () => pick(k) }))];
@@ -584,6 +632,7 @@ function emptyItems(sx, sy) {
   return [{ hd: 'Sheet' },
     ...(clip ? [{ ic: 'paste', t: 'Paste here', k: 'Ctrl V', fn: () => { const c = clip.nodes[0]; pasteClip(Math.round(x - c.x), Math.round(y - c.y)); } }] : []),
     { ic: 'person', t: 'SAM here', fn: () => placePerson(x, y) },
+    { ic: 'flex', t: 'Curve here…', fn: () => curveKinds((kind) => { (model.curves ||= []).push({ kind, A: [Math.round(x - 15), Math.round(y - 10)], B: [Math.round(x + 15), Math.round(y + 10)], mat: 'wood' }); selCurve = model.curves.length - 1; }) },
     { ic: 'library', t: 'Machines…', fn: () => openLib() },
     { ic: 'fit', t: 'Fit view', k: 'Z', fn: fit },
     { ic: 'gravity', t: `View: ${vw().label}…`, k: 'Tab', fn: () => viewItems() },
@@ -610,6 +659,7 @@ function openMenu(cx, cy, sx, sy) {
     items = sel.size > 1 && !model.nodes[i].fig ? selItems() : [...nodeItems(i), ...(model.nodes[i].fig ? [{ sep: 1 }, { ic: 'clear', t: 'Delete', fn: () => removeNodes(new Set([i])) }] :
       [{ sep: 1 }, { ic: 'copy', t: 'Duplicate', fn: () => { copySel(); pasteClip(); } }, { ic: 'clear', t: 'Delete', k: 'Del', fn: () => removeNodes(new Set([i])) }])];
   } else if (lk) { selLink = lk.k; items = linkItems(lk.k); items.ctx = lk; }
+  else if (curveAt(sx, sy) >= 0 || curveEndAt(sx, sy)) { selCurve = curveEndAt(sx, sy)?.k ?? curveAt(sx, sy); sel.clear(); items = curveItems(selCurve); }
   else if (sel.size > 1) items = selItems();
   else items = emptyItems(sx, sy);
   if (playing) items = items.filter((it) => it.hd || it.ic === 'walk' || it.ic === 'stop' || it.ic === 'fit');
@@ -772,6 +822,18 @@ function grid(w, h) {
   ctx.strokeStyle = COL.muted; ctx.beginPath(); ctx.moveTo(bx, by - 4); ctx.lineTo(bx, by); ctx.lineTo(bx + L, by); ctx.lineTo(bx + L, by - 4); ctx.stroke();
   ctx.fillStyle = COL.muted; ctx.font = '10px "Space Mono", monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'bottom'; ctx.fillText('10 cm', bx + L + 6, by + 2);
 }
+function drawCurves() {
+  (model.curves || []).forEach((c, k) => {
+    const { pts } = curveGeom(c), mt = MATERIALS[c.mat || 'wood'];
+    ctx.globalAlpha = fadeOf(c.layer); ctx.strokeStyle = mt?.color || COL.ink; ctx.lineWidth = Math.max(2, 2 * (c.half ?? 0.3) * view.s); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.beginPath(); pts.forEach(([x, y], s) => { const [X, Y] = toS(x, y); if (s) ctx.lineTo(X, Y); else ctx.moveTo(X, Y); }); ctx.stroke();
+    if (k === selCurve && editing()) { // end handles
+      ctx.globalAlpha = 1; ctx.font = '9px "Silkscreen", monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      for (const end of ['A', 'B']) { const [X, Y] = toS(...c[end]); ctx.fillStyle = COL.sel; ctx.fillRect(X - 6, Y - 6, 12, 12); ctx.fillStyle = '#0d2340'; ctx.fillText(end, X, Y + 0.5); }
+    }
+    ctx.globalAlpha = 1; ctx.lineCap = 'butt';
+  });
+}
 function drawGround(w) {
   if (model.ground == null || isFlat()) return;
   const [, gy] = toS(0, model.ground);
@@ -928,6 +990,7 @@ function draw() {
     ctx.globalAlpha = Math.max(0, Math.abs(1 - 2 * tt) * 1.6 - 0.6); // the drawing fades out and back in
   } else grid(w, h);
   drawGround(w);
+  drawCurves();
   for (const p of model.nodes) if (p.wheel && !p.shape) drawWheel(p);
   for (const g of model.belts || []) drawBelt(g);
   for (const g of model.racks || []) drawRack(g);
@@ -1076,7 +1139,7 @@ function setView(v) {
 // Seen from the top or front, higher layers are nearer you; from the bottom or back, lower ones are.
 const facing = () => vw().mirror ? -1 : 1;
 let nearLayer = 0, anyLayers = false;
-function layerScan() { let hi = -Infinity; anyLayers = false; for (const p of model.nodes) { const L = (p.layer || 0) * facing(); if (p.layer) anyLayers = true; if (L > hi) hi = L; } nearLayer = hi === -Infinity ? 0 : hi; }
+function layerScan() { let hi = -Infinity; anyLayers = false; for (const p of [...model.nodes, ...(model.curves || [])]) { const L = (p.layer || 0) * facing(); if (p.layer) anyLayers = true; if (L > hi) hi = L; } nearLayer = hi === -Infinity ? 0 : hi; }
 const fadeOf = (L) => anyLayers ? Math.max(0.3, 1 - 0.3 * (nearLayer - (L || 0) * facing())) : 1;
 function withBodies(set) { const out = new Set(set); for (const i of set) { const b = model.nodes[i]?.body; if (b) model.nodes.forEach((q, j) => { if (q.body === b) out.add(j); }); } return out; }
 function shiftLayer(set, d) { for (const i of withBodies(set)) { const p = model.nodes[i], L = (p.layer || 0) + d; if (L) p.layer = L; else delete p.layer; } }
