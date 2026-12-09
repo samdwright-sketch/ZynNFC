@@ -19,8 +19,9 @@ import { MATERIALS, muOf, nodeMat } from './materials.js';
 
 export const G = 9.81;
 const NODE_MASS = 0.05;   // every joint weighs a little so it can move
-const MAG_K = 900;        // magnet strength, N*cm^2 per unit pole squared
-const MAG_SOFT = 4;       // cm, keeps the force finite when poles touch
+const MAG_K = 4;          // magnet strength, N*cm^2 per unit pole squared (pole 1 face to face: about 40 N)
+const MAG_SOFT = 0.2;     // cm, keeps the force finite when poles touch
+const MAG_H = 0.4;        // cm, half a magnet: each pole sits this far from its node
 const CONTACT_K = 2000;   // N per cm of overlap
 const GEAR_K = 2000;      // N per cm of mesh slip at the pitch circle
 const THICK = 0.6;        // half-thickness of a rod for collisions, cm
@@ -138,6 +139,26 @@ export const keOf = (p) => 0.5 * massOf(p) * ((p.vx || 0) ** 2 + (p.vy || 0) ** 
 
 // flat: seen from above or below. Gravity points into the table, so nothing falls on screen;
 // instead every part drags on the table (Coulomb, mu·g) unless it floats or the table is 'float'.
+// Which way a magnet's outward face points: along the member it is set in
+// (away from the member's other end), else its own angle (up by default).
+export function magAxis(m, i) {
+  const p = m.nodes[i];
+  for (const l of m.links) {
+    const P = l.path, e = P[0] === i ? P[1] : P[P.length - 1] === i ? P[P.length - 2] : null;
+    if (e == null || l.type === 'rope' || LINK_TYPES[l.type].band) continue;
+    const q = m.nodes[e], dx = p.x - q.x, dy = p.y - q.y, L = Math.hypot(dx, dy);
+    if (L > 1e-6) return { ax: dx / L, ay: dy / L, nb: e, L };
+  }
+  const a = p.mang ?? -Math.PI / 2;
+  return { ax: Math.cos(a), ay: Math.sin(a), nb: null, L: 0 };
+}
+const magH = (p) => p.r > 0 ? Math.min(MAG_H, p.r) : MAG_H; // a magnet fits inside its part
+const poles = (p, { ax, ay }) => { // outward pole carries p.magnet, the far one the opposite
+  const h = magH(p);
+  return [{ x: p.x + h * ax, y: p.y + h * ay, ox: h * ax, oy: h * ay, q: p.magnet },
+    { x: p.x - h * ax, y: p.y - h * ay, ox: -h * ax, oy: -h * ay, q: -p.magnet }];
+};
+
 export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic = false, air = false, flat = false } = {}) {
   const press = gravity && flat; if (flat) gravity = false;
   const nodes = m.nodes, N = nodes.length, figs = m.figs || {};
@@ -292,15 +313,45 @@ export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic 
     fx[i] -= F * p.vx / v; fy[i] -= F * p.vy / v;
   }
 
-  // Magnets: like poles (same sign) push apart.
-  const mags = [];
-  for (let i = 0; i < N; i++) if (nodes[i].magnet) mags.push(i);
-  for (let a = 0; a < mags.length; a++) for (let b = a + 1; b < mags.length; b++) {
-    const i = mags[a], j = mags[b], p = nodes[i], q = nodes[j];
-    const dx = q.x - p.x, dy = q.y - p.y, r2 = dx * dx + dy * dy + MAG_SOFT * MAG_SOFT, r = Math.sqrt(r2);
-    const F = MAG_K * p.magnet * q.magnet / r2;
-    fx[i] -= F * dx / r; fy[i] -= F * dy / r;
-    fx[j] += F * dx / r; fy[j] += F * dy / r;
+  // Magnets are dipoles: a small bar with an N end and an S end, MAG_H either
+  // side of the node. p.magnet's sign says which end faces out (+: N out), its
+  // size the strength. A magnet set in the end of a member faces along it, away
+  // from the other end, and turns with it; a loose one turns on its own
+  // (p.mang). Poles act in play only: nothing pulls while you are drawing.
+  if (dynamic) {
+    const mags = [];
+    for (let i = 0; i < N; i++) if (nodes[i].magnet) { const a = magAxis(m, i); mags.push({ i, ...a, pl: poles(nodes[i], a) }); }
+    const tz = new Float64Array(mags.length);
+    for (let a = 0; a < mags.length; a++) for (let b = a + 1; b < mags.length; b++) {
+      const A = mags[a], B = mags[b], p = nodes[A.i], q = nodes[B.i];
+      for (const P of A.pl) for (const Q of B.pl) {
+        const dx = Q.x - P.x, dy = Q.y - P.y, r2 = dx * dx + dy * dy + MAG_SOFT * MAG_SOFT, r = Math.sqrt(r2);
+        const F = MAG_K * P.q * Q.q / r2, Fx = F * dx / r, Fy = F * dy / r; // on Q; like charges push apart
+        fx[A.i] -= Fx; fy[A.i] -= Fy; fx[B.i] += Fx; fy[B.i] += Fy;
+        tz[a] += P.ox * -Fy - P.oy * -Fx; tz[b] += Q.ox * Fy - Q.oy * Fx;
+      }
+      // the cases touch face to face (rims set by r, else the bar's own length)
+      if ((p.layer || 0) === (q.layer || 0) && !(p.r > 0 && q.r > 0)) {
+        const dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy) || 1e-6, pen = (p.r || MAG_H) + (q.r || MAG_H) - d;
+        if (pen > 0) {
+          const mi = Math.min(massOf(p), massOf(q)), Kc = Math.min(CONTACT_K, KMASS * mi);
+          const vn = ((q.vx || 0) - (p.vx || 0)) * dx / d + ((q.vy || 0) - (p.vy || 0)) * dy / d;
+          const Fn = Math.max(0, Kc * pen - 1.2 * Math.sqrt(Kc * mi / scale) * vn);
+          fx[A.i] -= Fn * dx / d; fy[A.i] -= Fn * dy / d; fx[B.i] += Fn * dx / d; fy[B.i] += Fn * dy / d;
+          p.contact = q.contact = true;
+        }
+      }
+    }
+    mags.forEach((M, k) => {
+      const p = nodes[M.i];
+      if (M.nb != null) { // set in a member: the turn becomes a push across the member
+        const F = tz[k] / M.L; fx[M.i] += F * -M.ay; fy[M.i] += F * M.ax; fx[M.nb] -= F * -M.ay; fy[M.nb] -= F * M.ax;
+      } else if (dt && !p.pin && p.rail == null && p.track == null) { // loose: spins about its middle (one in a slot or on a pin keeps its heading)
+        const I = massOf(p) * (2 * magH(p)) ** 2 / 12;
+        p.mw = Math.max(-300, Math.min(300, ((p.mw || 0) + tz[k] / I * dt * scale) * Math.exp(-4 * dt)));
+        p.mang = (p.mang ?? -Math.PI / 2) + Math.max(-0.2, Math.min(0.2, p.mw * dt));
+      }
+    });
   }
 
   // Contacts: penalty springs between colliders (nodes with r) and the
@@ -438,7 +489,7 @@ export function stableDt(m, scale = 1) {
     const mm = Math.min(...l.path.map((j) => m.nodes[j]?.on ? NODE_MASS : massOf(m.nodes[j] || {})));
     r = Math.min(r, mm / (k * 2));
   }
-  for (const p of m.nodes) if (p.r > 0) r = Math.min(r, massOf(p) / (Math.min(CONTACT_K, KMASS * massOf(p)) * 2));
+  for (const p of m.nodes) if (p.r > 0 || p.magnet) r = Math.min(r, massOf(p) / (Math.min(CONTACT_K, KMASS * massOf(p)) * 2));
   // light wheels: a cam's outline takes contacts, a pinion takes its rack
   for (const p of m.nodes) if (p.wheel && p.kg != null) r = Math.min(r, inertiaOf(p) / p.wheel.R ** 2 / (Math.max(CONTACT_K, GEAR_K) * 2));
   for (const g of m.racks || []) { const P = m.nodes[g.rack]; if (P) r = Math.min(r, massOf(P) / (GEAR_K * 2)); }

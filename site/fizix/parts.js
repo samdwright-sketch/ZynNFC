@@ -372,10 +372,11 @@ export const PRESETS = [
     nodes: [n(0, 0, { pin: true }), n(-30, -6, { mass: 0.2 }), n(10, -3, { force: [0, 30] }), n(-10, -30, { pin: true }), n(-6, -2)],
     links: [l('rod', 0, 1), l('rod', 0, 2), l('rod', 1, 2), l('rod', 0, 4), l('rod', 4, 1), l('elastic', 4, 3)] },
   { group: 'Springs & magnets', id: 'maglatch', name: 'Magnet latch',
-    nodes: [n(0, -20, { pin: true }), n(0, 10), n(-1, 12, { magnet: 1 }), n(4, 12, { pin: true, magnet: -1 }), n(-20, 10, { pin: true })],
-    links: [l('rod', 0, 1), l('rod', 1, 2), l('rod', 0, 2), l('spring', 1, 4)] },
+    // An arm with a magnet in its tip (N facing down) held by a fixed magnet (S facing up) against a spring.
+    nodes: [n(0, -20, { pin: true }), n(0, 10, { magnet: 1 }), n(0, 10.8, { pin: true, magnet: -1 }), n(-20, 10, { pin: true })],
+    links: [l('rod', 0, 1), l('spring', 1, 3)] },
   { group: 'Springs & magnets', id: 'magrepel', name: 'Mag levitation',
-    nodes: [n(0, 10, { pin: true, magnet: 1 }), n(0, -4, { rail: true, magnet: 1, mass: 0.5 })], links: [] },
+    nodes: [n(0, 10, { pin: true, magnet: 1 }), n(0, 8, { rail: true, magnet: -1, mass: 0.5 })], links: [] },
   { group: 'Structures', id: 'cantilever', name: 'Cantilever',
     nodes: [n(-20, -10, { pin: true }), n(-20, 10, { pin: true }), n(10, -10, { mass: 8 })],
     links: [l('rod', 0, 2), l('rod', 1, 2)] },
@@ -492,11 +493,10 @@ export const PRESETS = [
     return m; } },
   // From above: these run in the top view, where gravity presses parts onto the table.
   { group: 'From above', id: 'puck', name: 'Air hockey', make() {
-    // A puck kicked off a fixed magnet on a floating (frictionless) table. Change the table to felt and it stops.
+    // A puck flicked across a floating (frictionless) table. Change the table to felt and it stops.
     const m = model(); m.view = 'top'; m.table = 'float';
     rink(m, 15, 8);
-    m.n(-14, 0.8, { pin: true, magnet: 0.06 });
-    m.n(-12.2, 0, { r: 1.5, kg: 0.02, mat: 'teflon', magnet: 0.06, bounce: 0.9, trace: true });
+    m.n(-12.2, 0, { r: 1.5, kg: 0.02, mat: 'teflon', bounce: 0.9, trace: true, force: [0.46, -0.2], pushFor: 0.05 });
     return m; } },
   { group: 'From above', id: 'crankslide', name: 'Crank and slider on the bed', make() {
     // A motor crank drags a PLA block back and forth across wood. The table's friction is what the motor fights.
@@ -509,8 +509,8 @@ export const PRESETS = [
     const m = model(); m.view = 'top'; m.table = 'float';
     rink(m, 15, 8, [0, 1]);
     const a = m.n(2, -8, { pin: true, layer: 1 }), b = m.n(2, 8, { pin: true, layer: 1 }); m.l('rod', [a, b]);
-    m.n(-14, -3, { pin: true, magnet: 0.06 }); m.n(-12.2, -3, { r: 1.2, kg: 0.02, mat: 'teflon', magnet: 0.06, bounce: 0.9, trace: true });
-    m.n(-14, 3, { pin: true, magnet: 0.06, layer: 1 }); m.n(-12.2, 3, { r: 1.2, kg: 0.02, mat: 'teflon', magnet: 0.06, layer: 1, bounce: 0.9, trace: true });
+    m.n(-12.2, -3, { r: 1.2, kg: 0.02, mat: 'teflon', bounce: 0.9, trace: true, force: [0.4, 0], pushFor: 0.05 });
+    m.n(-12.2, 3, { r: 1.2, kg: 0.02, mat: 'teflon', layer: 1, bounce: 0.9, trace: true, force: [0.4, 0], pushFor: 0.05 });
     return m; } },
   { group: 'Mechanisms', id: 'rackpinion', name: 'Rack and pinion lift', make() {
     // A motor turns a 1.5 cm pinion; the rack rides a vertical rail and lifts 200 g.
@@ -553,15 +553,15 @@ export const PRESETS = [
     m.l('rod', [tip, hook], { latch: true, rest: 0.7, k: 2 }); // a short, soft catch: it pulls the tip down to it
     return m; } },
   { group: 'Off the print bed', id: 'magblock', name: 'Magnetic catapult block', make() {
-    // Test block: a carriage on a 25° track with a magnet facing a like pole behind it.
+    // Test block: a carriage on a 25° track with a magnet whose N faces the N of a fixed one behind it.
     // Pulled back (the tab) and held by a click lock; at 0.3 s (or Fire) the magnets
     // throw it 4 cm up the track into its stop, and the Pez carries on.
     const m = model(0);
     const a = -25, r = a * Math.PI / 180, u = [Math.cos(r), Math.sin(r)], nv = [u[1], -u[0]], O = [-6, -3];
     const at2 = (s, h = 0) => [O[0] + u[0] * s + nv[0] * h, O[1] + u[1] * s + nv[1] * h];
     const base0 = m.n(...at2(-2, -0.8), { pin: true }), base1 = m.n(...at2(11, -0.8), { pin: true }); m.l('board', [base0, base1], { mat: 'pla' });
-    m.n(...at2(0), { pin: true, magnet: 0.15 }); // the fixed magnet
-    const R = m.n(...at2(1.5), { track: a, magnet: 0.15, kg: 0.004 }), F = m.n(...at2(5), { track: a, kg: 0.002 });
+    m.n(...at2(0), { pin: true, magnet: 0.8, mang: r }); // the fixed magnet, N facing up the track
+    const R = m.n(...at2(1.5), { track: a, magnet: 0.8, mang: r + Math.PI, kg: 0.004 }), F = m.n(...at2(5), { track: a, kg: 0.002 });
     const lip = m.n(...at2(1.5, 1.6), { kg: 0.0004 }); // taller than the Pez, so it pushes the whole back face
     m.l('spar', [R, F], { mat: 'pla', half: 0.12 }); m.l('spar', [R, lip], { mat: 'pla', half: 0.12 }); m.l('rod', [F, lip], { hidden: true, ghost: true });
     const pez = solid(m, at(SHAPES.box(1.6, 0.9), ...at2(2.6, 0.6), a), { kg: 0.0007 });

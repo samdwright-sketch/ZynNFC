@@ -5,7 +5,7 @@
 
 import { LINK_TYPES, TOOLS, PRESETS, BANDS, BODY_K, KMASS, stickman, anvil, boulder, solid, leaf, tuneLeaf } from './parts.js';
 import { MATERIALS, nodeMat } from './materials.js';
-import { step, stableDt, linkForce, linkLength, prepRope, ropeTensions, energy, keOf, bandRest, bendAngle, bendTorque } from './sim.js';
+import { step, stableDt, linkForce, linkLength, prepRope, ropeTensions, energy, keOf, bandRest, bendAngle, bendTorque, magAxis } from './sim.js';
 import { icon } from './icons.js';
 
 import { VIEWS, camAt, drawLattice, drawGyro } from './view3d.js';
@@ -53,7 +53,7 @@ function serialize() {
     meshes: model.meshes, belts: model.belts, racks: (model.racks || []).map(({ slip, ...g }) => g),
   };
 }
-function unload() { for (const g of model.racks || []) delete g.slip; model.nodes.forEach((p, i) => { p.x = drawn[i][0]; p.y = drawn[i][1]; p.vx = p.vy = 0; if (p.wheel) { p.wheel.ang = 0; p.wheel.w = 0; } }); }
+function unload() { for (const g of model.racks || []) delete g.slip; model.nodes.forEach((p, i) => { p.x = drawn[i][0]; p.y = drawn[i][1]; p.vx = p.vy = 0; delete p.mang; delete p.mw; if (p.wheel) { p.wheel.ang = 0; p.wheel.w = 0; } }); }
 
 // Everything that moves together: a group, or a whole person.
 function family(i) {
@@ -973,8 +973,17 @@ function draw() {
     else if (scenery.has(i) && !p.magnet && !p.force) { ctx.fillStyle = COL.muted; ctx.fillRect(x - 2, y - 2, 4, 4); }
     else if (!p.fig) {
       supportGlyph(p, x, y);
-      if (p.magnet) { ctx.fillStyle = p.magnet > 0 ? '#e5534b' : '#4f8fe8'; ctx.fillRect(x - 7, y - 5, 14, 10);
-        ctx.fillStyle = '#fff'; ctx.font = '9px "Silkscreen", monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(p.magnet > 0 ? 'N' : 'S', x, y + 0.5); }
+      if (p.magnet) { // a bar magnet: the outward half shows its pole
+        const { ax, ay } = magAxis(model, i), [ex, ey] = toS(p.x + ax, p.y + ay), u = Math.atan2(ey - y, ex - x);
+        ctx.save(); ctx.translate(x, y); ctx.rotate(u);
+        const hl = Math.max(9, Math.min(p.r || 0.4, 0.4) * view.s), hw = Math.max(4, hl * 0.6); // to scale: an 8 mm magnet
+        const out = p.magnet > 0 ? ['#e5534b', 'N'] : ['#4f8fe8', 'S'], inn = p.magnet > 0 ? ['#4f8fe8', 'S'] : ['#e5534b', 'N'];
+        ctx.font = '7px "Silkscreen", monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        for (const [c, t, s] of [[...out, 1], [...inn, -1]]) {
+          ctx.fillStyle = c; ctx.fillRect(s > 0 ? 0 : -hl, -hw, hl, 2 * hw);
+          ctx.save(); ctx.translate(s * hl / 2, 0.5); ctx.rotate(-u); ctx.fillStyle = '#fff'; ctx.fillText(t, 0, 0); ctx.restore();
+        }
+        ctx.restore(); }
       if (p.mass && !p.wheel) {
         const s = 8 + Math.min(12, Math.sqrt(p.mass) * 3.5);
         ctx.strokeStyle = COL.muted; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, y + 8); ctx.stroke();
