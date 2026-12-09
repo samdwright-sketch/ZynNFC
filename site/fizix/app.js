@@ -1096,8 +1096,6 @@ $('pasteJson').onclick = async () => {
 
 addEventListener('resize', resize);
 resize(); renderRail(); syncChrome();
-const saved = localStorage.getItem(STORE);
-if (saved) { try { load(JSON.parse(saved)); } catch { load(blank()); } }
-else { const p = PRESETS.find((x) => x.id === 'bandlaunch'); load(p.make()); } // tool first: no SAM until asked for
+load(blank()); // everyone starts on a clean sheet; Open brings back their saved drawing
 fit();
 requestAnimationFrame(frame);
