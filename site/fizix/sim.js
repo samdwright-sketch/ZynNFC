@@ -157,7 +157,8 @@ export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic 
     const p = nodes[i];
     p.contact = false; p.cmu = 0;
     const wkg = p.kg ?? p.mass; if (gravity && wkg) fy[i] += wkg * G;
-    if (p.force) { fx[i] += p.force[0]; fy[i] += p.force[1]; }
+    const tnow = dynamic ? m.time || 0 : 0; // a timed push: from pushAt for pushFor seconds (edit shows it as at the start)
+    if (p.force && (p.pushFor == null || (dynamic && tnow >= (p.pushAt || 0) && tnow < (p.pushAt || 0) + p.pushFor))) { fx[i] += p.force[0]; fy[i] += p.force[1]; }
   }
 
   if (gravity) for (const l of m.links) { // members weigh something
