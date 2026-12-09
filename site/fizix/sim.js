@@ -16,6 +16,7 @@
 
 import { LINK_TYPES, BANDS, RUBBER_G, BAND_BREAK, KMASS } from './parts.js';
 import { MATERIALS, muOf, nodeMat } from './materials.js';
+import { curveNearest } from './curves.js';
 
 export const G = 9.81;
 const NODE_MASS = 0.05;   // every joint weighs a little so it can move
@@ -392,6 +393,11 @@ export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic 
   for (const i of cols) {
     const p = nodes[i];
     if (m.ground != null && !flat) { const pen = p.y + p.r - m.ground; if (pen > 0) contact(i, 0, -1, pen, null, muOf(nodeMat(p), m.groundMat || 'concrete')); }
+    for (const c of m.curves || []) { // smooth fixed curves: touched from either side, like a thin board
+      if ((p.layer || 0) !== (c.layer || 0)) continue;
+      const th = c.half ?? 0.3, h = curveNearest(c, p.x, p.y, p.r + th);
+      if (h && h.d < p.r + th) contact(i, h.nx, h.ny, p.r + th - h.d, null, muOf(nodeMat(p), c.mat || 'wood'));
+    }
     for (const link of m.links) {
       if (!LINK_TYPES[link.type].rigid || link.bone || link.ghost || link.path.length !== 2) continue; // ghost: beside the path, not in it
       const [a, b] = link.path;
