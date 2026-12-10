@@ -368,7 +368,7 @@ export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic 
     const p = nodes[i], mi = p.em ?? massOf(p); // a solid's corner hits with its share of the body
     // softer for light parts (see KMASS): the lightest node in the touch sets it
     const touched = other?.seg ? [other.seg[0], other.seg[1]] : other?.node != null ? [other.node] : [];
-    const Kc = Math.min(CONTACT_K, KMASS * Math.min(massOf(p), ...touched.map((j) => massOf(nodes[j]))));
+    const Kc = Math.min(CONTACT_K, KMASS * Math.min(massOf(p), ...touched.map((j) => massOf(nodes[j])))) * Math.min(p.kc ?? 1, ...touched.map((j) => nodes[j].kc ?? 1));
     p.cmu = Math.max(p.cmu || 0, mu);
     let ox = 0, oy = 0;
     if (other?.seg) { const [a, b, t] = other.seg; ox = (1 - t) * (nodes[a].vx || 0) + t * (nodes[b].vx || 0); oy = (1 - t) * (nodes[a].vy || 0) + t * (nodes[b].vy || 0); }
@@ -401,6 +401,7 @@ export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic 
       if (h && h.d < th) contact(i, h.nx, h.ny, th - h.d, null, muOf(nodeMat(p), c.mat || 'wood'));
     }
   }
+  const hard = m.links.filter((l) => LINK_TYPES[l.type].rigid && !l.bone && !l.ghost && l.path.length === 2); // ghost: beside the path, not in it
   for (const i of cols) {
     const p = nodes[i];
     if (m.ground != null && !flat) { const pen = p.y + p.r - m.ground; if (pen > 0) contact(i, 0, -1, pen, null, muOf(nodeMat(p), m.groundMat || 'concrete')); }
@@ -409,8 +410,7 @@ export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic 
       const th = c.half ?? 0.3, h = curveNearest(c, p.x, p.y, p.r + th);
       if (h && h.d < p.r + th) contact(i, h.nx, h.ny, p.r + th - h.d, null, muOf(nodeMat(p), c.mat || 'wood'));
     }
-    for (const link of m.links) {
-      if (!LINK_TYPES[link.type].rigid || link.bone || link.ghost || link.path.length !== 2) continue; // ghost: beside the path, not in it
+    for (const link of hard) {
       const [a, b] = link.path;
       if (a === i || b === i) continue;
       const A = nodes[a], B = nodes[b];
@@ -532,7 +532,7 @@ export function stableDt(m, scale = 1) {
     const mm = Math.min(...l.path.map((j) => m.nodes[j]?.on ? NODE_MASS : massOf(m.nodes[j] || {})));
     r = Math.min(r, mm / (k * 2));
   }
-  for (const p of m.nodes) if (p.r > 0 || p.magnet) r = Math.min(r, massOf(p) / (Math.min(CONTACT_K, KMASS * massOf(p)) * 2));
+  for (const p of m.nodes) if (p.r > 0 || p.magnet) r = Math.min(r, massOf(p) / (Math.min(CONTACT_K, KMASS * massOf(p)) * (p.kc ?? 1) * 2));
   // light wheels: a cam's outline takes contacts, a pinion takes its rack
   for (const p of m.nodes) if (p.wheel && p.kg != null) r = Math.min(r, inertiaOf(p) / p.wheel.R ** 2 / (Math.max(CONTACT_K, GEAR_K) * 2));
   for (const g of m.racks || []) { const P = m.nodes[g.rack]; if (P) r = Math.min(r, massOf(P) / (GEAR_K * 2)); }

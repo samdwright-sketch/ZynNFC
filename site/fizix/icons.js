@@ -60,6 +60,8 @@ export const ICONS = {
   flex: "<path d=\"M4 18L12 12L20 18\"/><path d=\"M8.5 14.6a5 5 0 0 1 7 0\"/><path d=\"M14.3 12.8l1.3 1.8-2 .5\"/><circle cx=\"12\" cy=\"12\" r=\"1.2\"/>",
   ratchet: "<path d=\"M12 3l2.5 4.5L19 6l-1 5 4 2-4 2 1 5-4.5-1.5L12 21l-2.5-4.5L5 18l1-5-4-2 4-2-1-5 4.5 1.5z\"/><circle cx=\"12\" cy=\"12\" r=\"2\"/>",
   cam: "<path d=\"M12 4c5 0 8 4 8 8s-4 7-8 7-7-3-7-6 3-9 7-9z\"/><circle cx=\"10\" cy=\"13\" r=\"1.5\"/><path d=\"M14 2v2\"/>",
+  shape: "<circle cx=\"8\" cy=\"8\" r=\"5\"/><path d=\"M13 13h8v8h-8z\"/><path d=\"M17 3l4 7h-8z\"/>",
+  text: "<path d=\"M5 6V4h14v2\"/><path d=\"M12 4v16\"/><path d=\"M9 20h6\"/>",
   ground: "<path d=\"M3 13h18M5 18l3-5M10 18l3-5M15 18l3-5\"/>",
 };
 export const icon = (name, size = 20) => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ''}</svg>`;

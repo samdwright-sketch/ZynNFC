@@ -3,7 +3,7 @@
 // Edit mode: what you draw is the unloaded shape (kept in `drawn`) and the
 // solver shows the static answer live. Play: real time; Stop restores.
 
-import { LINK_TYPES, TOOLS, PRESETS, BANDS, BODY_K, KMASS, stickman, anvil, boulder, solid, leaf, tuneLeaf } from './parts.js';
+import { LINK_TYPES, TOOLS, PRESETS, BANDS, BODY_K, KMASS, stickman, anvil, boulder, solid, leaf, tuneLeaf, SHAPE_KINDS, shapeIn } from './parts.js';
 import { MATERIALS, nodeMat } from './materials.js';
 import { step, stableDt, linkForce, linkLength, prepRope, ropeTensions, energy, keOf, bandRest, bendAngle, bendTorque, magAxis } from './sim.js';
 import { icon } from './icons.js';
@@ -24,6 +24,7 @@ const TURN_MS = 1600;
 const SPEEDS = [1 / 64, 1 / 32, 1 / 16, 1 / 8, 1 / 4, 1 / 2, 1, 2, 4, 8];
 let speed = 1, rate = 1; // the speed asked for, and the one running (eases toward it)
 const vw = () => VIEWS[model.view || 'front'], isFlat = () => vw().flat, mir = () => vw().mirror ? -1 : 1;
+let shapeKind = 'circle'; // the Shape tool's current outline
 let selCurve = -1; // the curve picked, by index into model.curves
 let sel = new Set(), selLink = -1, drag = null, ropePath = null, bodyPts = null, hover = null, hoverTg = null, clip = null, mods = {};
 const groupPick = TOOLS.map((g) => g[0].id); // the tool each rail flyout shows
@@ -41,7 +42,7 @@ function addLink(type, path, o = {}) { const l = { type, path, ...o }; l.rest = 
 const builder = () => ({ nodes: model.nodes, links: model.links, figs: model.figs, n: (x, y, o) => addNode(x, y, o), l: (t, p, o) => addLink(t, p, o) });
 function load(data) {
   model = { nodes: data.nodes.map((p) => ({ vx: 0, vy: 0, ...p })), links: data.links.map((l) => ({ ...l, path: [...l.path] })),
-    ...(data.view ? { view: data.view } : {}), ...(data.table ? { table: data.table } : {}), ground: data.ground ?? null, ...(data.groundMat ? { groundMat: data.groundMat } : {}), figs: clone(data.figs || {}), curves: clone(data.curves || []), meshes: clone(data.meshes || []), belts: clone(data.belts || []), racks: clone(data.racks || []).map(({ slip, ...g }) => g) };
+    ...(data.view ? { view: data.view } : {}), ...(data.table ? { table: data.table } : {}), ground: data.ground ?? null, ...(data.groundMat ? { groundMat: data.groundMat } : {}), figs: clone(data.figs || {}), curves: clone(data.curves || []), notes: clone(data.notes || []), meshes: clone(data.meshes || []), belts: clone(data.belts || []), racks: clone(data.racks || []).map(({ slip, ...g }) => g) };
   for (const p of model.nodes) if (p.wheel) { p.wheel = { ...p.wheel, ang: 0, w: 0 }; }
   for (const p of model.nodes) if (p.slider) { p.rail = true; delete p.slider; }
   snapshot();
@@ -51,7 +52,7 @@ function load(data) {
 function serialize() {
   return {
     nodes: model.nodes.map(({ vx, vy, rx, ry, contact, held, ang, ...p }, i) => ({ ...p, ...(p.wheel ? { wheel: { ...p.wheel, ang: 0, w: 0, torque: undefined } } : {}), x: +drawn[i][0].toFixed(2), y: +drawn[i][1].toFixed(2) })),
-    links: model.links.map(({ spans, wraps, ...l }) => ({ ...l, rest: +l.rest.toFixed(2) })), ground: model.ground, groundMat: model.groundMat, view: model.view, table: model.table, figs: model.figs, curves: model.curves,
+    links: model.links.map(({ spans, wraps, ...l }) => ({ ...l, rest: +l.rest.toFixed(2) })), ground: model.ground, groundMat: model.groundMat, view: model.view, table: model.table, figs: model.figs, curves: model.curves, ...(model.notes?.length ? { notes: model.notes } : {}),
     meshes: model.meshes, belts: model.belts, racks: (model.racks || []).map(({ slip, ...g }) => g),
   };
 }
@@ -129,7 +130,9 @@ const past = [], future = [];
 function state() { return JSON.stringify({ m: serialize(), v: null }); }
 function record() { past.push(state()); if (past.length > 80) past.shift(); future.length = 0; }
 function restore(s) { const keep = { ...view }; load(JSON.parse(s).m); view = keep; }
-function undo() { if (playing || !past.length) return; future.push(state()); restore(past.pop()); }
+function undo() { if (playing || !past.length) return;
+  for (const k of ['bodyPts', 'ropePath']) { const a = k === 'bodyPts' ? bodyPts : ropePath; if (a?.length) a.pop(); } // half-drawn: back one corner
+  if (bodyPts && !bodyPts.length) bodyPts = null; if (ropePath && !ropePath.length) ropePath = null; future.push(state()); restore(past.pop()); }
 function redo() { if (playing || !future.length) return; past.push(state()); restore(future.pop()); }
 
 // A small in-page prompt (the artifact viewer blocks the browser's own).
@@ -151,10 +154,11 @@ const W = () => cv.clientWidth, H = () => cv.clientHeight;
 const toS = (x, y) => [(x - view.x) * view.s * mir() + W() / 2, (y - view.y) * view.s + H() / 2];
 const toW = (sx, sy) => [(sx - W() / 2) / view.s * mir() + view.x, (sy - H() / 2) / view.s + view.y];
 function fit() {
-  if (!model.nodes.length && !model.curves?.length) { view = { x: 0, y: 0, s: 8 }; return; }
+  if (!model.nodes.length && !model.curves?.length && !model.notes?.length) { view = { x: 0, y: 0, s: 8 }; return; }
   let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
   for (const p of model.nodes) { a = Math.min(a, p.x); b = Math.min(b, p.y); c = Math.max(c, p.x); d = Math.max(d, p.y); }
   for (const cv of model.curves || []) { const [x0, y0, x1, y1] = curveGeom(cv).box; a = Math.min(a, x0); b = Math.min(b, y0); c = Math.max(c, x1); d = Math.max(d, y1); }
+  for (const n of model.notes || []) { a = Math.min(a, n.x); b = Math.min(b, n.y - n.s); c = Math.max(c, n.x + n.t.length * n.s * 0.6); d = Math.max(d, n.y); }
   view.x = (a + c) / 2; view.y = (b + d) / 2;
   const pad = Math.max(4, 0.25 * Math.max(c - a, d - b)); // small mechanisms fill the sheet too
   view.s = Math.max(2, Math.min(60, Math.min(W() / (c - a + 2 * pad), H() / (d - b + 2 * pad))));
@@ -306,8 +310,15 @@ cv.addEventListener('pointerdown', (e) => {
     if (ropePath && tg.kind === 'node' && tg.i === ropePath[ropePath.length - 1]) { finishRope(); return; }
     const j = resolve(tg); (ropePath ||= []).push(j); return;
   }
+  if (T === 'shape') { const tg = target(sx, sy); drag = { kind: 'shape', from: tg.kind === 'point' ? [tg.x, tg.y] : toW(sx, sy), cur: [sx, sy] }; return; }
+  if (T === 'text') {
+    const k = noteAt(sx, sy);
+    if (k >= 0) { const n = model.notes[k]; drag = { kind: 'note', k, sx, sy, o: [n.x, n.y] }; return; }
+    const [x, y] = toW(sx, sy); setTimeout(() => ask('Note text', '').then((t) => { if (t?.trim()) (model.notes ||= []).push({ x: +x.toFixed(1), y: +y.toFixed(1), t: t.trim(), s: 2 }); else past.pop(); }), 0); // after the sheet's own tap closes menus
+    return;
+  }
   if (T === 'body') { // corners in world space; tap the first again to close
-    if (bodyPts?.length >= 3) { const [fx, fy] = toS(...bodyPts[0]); if (Math.hypot(sx - fx, sy - fy) < 10) { finishBody(); return; } }
+    if (bodyPts?.length >= 3) { const [fx, fy] = toS(...bodyPts[0]); if (Math.hypot(sx - fx, sy - fy) < 16) { finishBody(); return; } }
     const tg = target(sx, sy), q = tg.kind === 'node' ? model.nodes[tg.i] : tg;
     (bodyPts ||= []).push(tg.kind === 'node' || tg.kind === 'point' ? [q.x, q.y] : toW(sx, sy)); return;
   }
@@ -422,6 +433,9 @@ cv.addEventListener('pointermove', (e) => {
     if (drag.kind === 'curveEnd') { const [x, y] = toW(sx, sy); c[drag.end] = [snap(x), snap(y)]; }
     else { const dx = snap((sx - drag.sx) / view.s * mir()), dy = snap((sy - drag.sy) / view.s); c.A = [drag.A[0] + dx, drag.A[1] + dy]; c.B = [drag.B[0] + dx, drag.B[1] + dy]; }
   }
+  if (drag.kind === 'note') { const n = model.notes[drag.k], d = (v) => snapOn && !e.altKey ? Math.round(v) : +v.toFixed(1);
+    if (Math.hypot(sx - drag.sx, sy - drag.sy) > 4) drag.moved = true;
+    if (drag.moved) { n.x = d(drag.o[0] + (sx - drag.sx) / view.s * mir()); n.y = d(drag.o[1] + (sy - drag.sy) / view.s); } }
   if (drag.kind === 'pan') { view.x = drag.vx - (sx - drag.sx) / view.s * mir(); view.y = drag.vy - (sy - drag.sy) / view.s; }
   if (drag.kind === 'move') {
     let dx = (sx - drag.sx) / view.s * mir(), dy = (sy - drag.sy) / view.s;
@@ -453,6 +467,11 @@ cv.addEventListener('pointerup', (e) => {
       if (tg.kind === 'node') mergeNode(js[js.length - 1], tg.i);
       if (root) mergeNode(js[0], drag.a);
     }
+  } else if (drag?.kind === 'shape') { // a tap: 10 cm; a drag: the box
+    let [x0, y0] = drag.from, [x1, y1] = toW(sx, sy); const snap = (v) => snapOn && !e.altKey ? Math.round(v) : v; x1 = snap(x1); y1 = snap(y1);
+    if (Math.abs(x1 - x0) < 1 && Math.abs(y1 - y0) < 1) { x0 -= 5; y0 -= 5; x1 = x0 + 10; y1 = y0 + 10; }
+    const pts = shapeIn(shapeKind, x0, y0, x1, y1); if (pts.length >= 3) solid(builder(), pts);
+  } else if (drag?.kind === 'note') { if (!drag.moved) { const k = drag.k, n = model.notes[k]; ask('Note text (empty deletes)', n.t).then((t) => { if (t === null) return; if (t.trim()) n.t = t.trim(); else model.notes.splice(k, 1); }); }
   } else if (drag?.kind === 'sam') { // a tap: standard 21 cm SAM; a drag up: that tall
     const h = drag.y - toW(sx, sy)[1], size = h > 2 ? Math.max(0.1, +(h / 21).toFixed(2)) : 1;
     stickman({ figs: model.figs, n: (x, y, o) => addNode(x, y, o), l: (t, p, o) => addLink(t, p, o) }, Math.round(drag.x), Math.round(drag.y), 0, size);
@@ -692,6 +711,7 @@ function openMenu(cx, cy, sx, sy) {
     items = sel.size > 1 && !model.nodes[i].fig ? selItems() : [...nodeItems(i), ...(model.nodes[i].fig ? [{ sep: 1 }, { ic: 'clear', t: 'Delete', fn: () => removeNodes(new Set([i])) }] :
       [{ sep: 1 }, { ic: 'copy', t: 'Duplicate', fn: () => { copySel(); pasteClip(); } }, { ic: 'clear', t: 'Delete', k: 'Del', fn: () => removeNodes(new Set([i])) }])];
   } else if (lk) { selLink = lk.k; items = linkItems(lk.k); items.ctx = lk; }
+  else if (noteAt(sx, sy) >= 0) items = noteItems(noteAt(sx, sy));
   else if (curveAt(sx, sy) >= 0 || curveEndAt(sx, sy)) { selCurve = curveEndAt(sx, sy)?.k ?? curveAt(sx, sy); sel.clear(); items = curveItems(selCurve); }
   else if (sel.size > 1) items = selItems();
   else items = emptyItems(sx, sy);
@@ -699,7 +719,7 @@ function openMenu(cx, cy, sx, sy) {
   renderInspector(); showItems(items, cx, cy);
 }
 function showItems(items, cx, cy) {
-  const el = $('menu');
+  const el = $('menu'); el.style.columns = items.cols || '';
   el.innerHTML = items.map((it, n) => it.hd ? `<div class="hd">${it.hd}</div>` : it.sep ? '<hr>' :
     `<div class="it" data-n="${n}">${it.sw ? `<i style="width:16px;height:16px;background:${it.sw};border:1px solid var(--line)"></i>` : icon(it.ic, 16)}<span>${it.t}${it.on ? ' ✓' : ''}</span>${it.k ? `<span class="k">${it.k}</span>` : ''}</div>`).join('');
   el.onclick = async (e) => {
@@ -749,6 +769,7 @@ function openFly(gi, b) {
 }
 function setTool(id) {
   tool = id; ropePath = null; bodyPts = null; beltFrom = -1;
+  if (id === 'shape') setTimeout(shapeMenu, 0);
   const gi = TOOLS.findIndex((g) => g.some((t) => t.id === id)); if (gi >= 0) groupPick[gi] = id;
   renderRail();
 }
@@ -876,6 +897,32 @@ function grid(w, h) {
   const [bx, by] = [12, h - 14], L = 10 * view.s;
   ctx.strokeStyle = COL.muted; ctx.beginPath(); ctx.moveTo(bx, by - 4); ctx.lineTo(bx, by); ctx.lineTo(bx + L, by); ctx.lineTo(bx + L, by - 4); ctx.stroke();
   ctx.fillStyle = COL.muted; ctx.font = '10px "Space Mono", monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'bottom'; ctx.fillText('10 cm', bx + L + 6, by + 2);
+}
+// Notes: words on the sheet, no physics. s is the letter height in cm.
+const noteFont = (n) => `${Math.max(7, n.s * view.s)}px "Space Mono", monospace`;
+function drawNotes() {
+  ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+  (model.notes || []).forEach((n) => { const [x, y] = toS(n.x, n.y); ctx.font = noteFont(n); ctx.fillStyle = n.c || COL.ink;
+    n.t.split('\n').forEach((line, i) => ctx.fillText(line, x, y + i * Math.max(7, n.s * view.s) * 1.25)); });
+}
+function noteAt(sx, sy) {
+  for (let k = (model.notes || []).length - 1; k >= 0; k--) { const n = model.notes[k], [x, y] = toS(n.x, n.y), h = Math.max(7, n.s * view.s), lines = n.t.split('\n');
+    ctx.font = noteFont(n); const w = Math.max(...lines.map((l) => ctx.measureText(l).width));
+    if (sx > x - 4 && sx < x + w + 4 && sy > y - h - 2 && sy < y + h * 1.25 * (lines.length - 1) + 4) return k; }
+  return -1;
+}
+function noteItems(k) {
+  const n = model.notes[k];
+  return [{ hd: 'Note' },
+    { ic: 'text', t: 'Edit…', fn: async () => { const t = await ask('Note text (empty deletes)', n.t); if (t === null) return; if (t.trim()) n.t = t.trim(); else model.notes.splice(k, 1); } },
+    { ic: 'fit', t: `Size ${n.s} cm…`, fn: async () => { const v = await ask('Letter height (cm)', n.s); if (v !== null && +v > 0) n.s = +v; } },
+    { ic: 'material', t: 'Colour…', fn: () => ['#dcecff', '#ffd166', '#7fd4ff', '#ff8a7a', '#9cff8a', '#7d9cc0'].map((c) => ({ sw: c, t: c === '#dcecff' ? 'Ink' : c, fn: () => { if (c === '#dcecff') delete n.c; else n.c = c; } })) },
+    { sep: 1 }, { ic: 'clear', t: 'Delete', fn: () => { model.notes.splice(k, 1); } }];
+}
+function shapeMenu() {
+  const r = $('rail').getBoundingClientRect();
+  const items = Object.keys(SHAPE_KINDS).map((k) => ({ ic: 'shape', t: SHAPE_KINDS[k].label, on: k === shapeKind, fn: () => { shapeKind = k; } }));
+  items.cols = innerWidth > 640 ? 3 : 2; showItems(items, r.right + 4, r.top + 8);
 }
 function drawCurves() {
   (model.curves || []).forEach((c, k) => {
@@ -1045,7 +1092,7 @@ function draw() {
     ctx.globalAlpha = Math.max(0, Math.abs(1 - 2 * tt) * 1.6 - 0.6); // the drawing fades out and back in
   } else grid(w, h);
   drawGround(w);
-  drawCurves();
+  drawCurves(); drawNotes();
   for (const p of model.nodes) if (p.wheel && !p.shape) drawWheel(p);
   for (const g of model.belts || []) drawBelt(g);
   for (const g of model.racks || []) drawRack(g);
@@ -1149,6 +1196,9 @@ function draw() {
 
   // gestures
   if (beltFrom >= 0 && model.nodes[beltFrom]) { const p = model.nodes[beltFrom], [x, y] = toS(p.x, p.y); ctx.strokeStyle = COL.sel; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.arc(x, y, p.wheel.R * view.s + 4, 0, 7); ctx.stroke(); ctx.setLineDash([]); }
+  if (drag?.kind === 'shape' && drag.cur) { const [x1, y1] = toW(...drag.cur), pts = shapeIn(shapeKind, ...drag.from, x1, y1);
+    ctx.strokeStyle = LINK_TYPES.hull.color; ctx.lineWidth = 1.5; ctx.setLineDash([4, 4]); ctx.beginPath(); pts.forEach((q, k) => { const [x, y] = toS(...q); k ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }); ctx.closePath(); ctx.stroke(); ctx.setLineDash([]);
+    label(...drag.cur.map((v, i) => v + (i ? 14 : 0)), `${SHAPE_KINDS[shapeKind].label} ${Math.abs(x1 - drag.from[0]).toFixed(0)}×${Math.abs(y1 - drag.from[1]).toFixed(0)} cm`, COL.muted); }
   if (drag?.kind === 'sam' && drag.cur) { const [x, y] = toS(drag.x, drag.y), h = Math.max(0, y - drag.cur[1]), cm = h / view.s;
     ctx.strokeStyle = COL.sel; ctx.setLineDash([4, 3]); ctx.beginPath(); ctx.moveTo(x - 6, y); ctx.lineTo(x + 6, y); ctx.moveTo(x, y); ctx.lineTo(x, y - h); ctx.moveTo(x - 6, y - h); ctx.lineTo(x + 6, y - h); ctx.stroke(); ctx.setLineDash([]);
     label(x + 30, y - h / 2, cm > 2 ? `${cm.toFixed(0)} cm (×${(cm / 21).toFixed(2)})` : 'tap: 21 cm', COL.muted); }
