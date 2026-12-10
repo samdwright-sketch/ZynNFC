@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="theme-color" content="#0f2d4d">
 <title>Fizix</title>
@@ -20,7 +20,8 @@
     --pixel: "Silkscreen", monospace; --mono: "Space Mono", monospace; --r: 2px; }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font: 12px/1.4 var(--mono); overflow: hidden;
-    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+    touch-action: pan-x pan-y; } /* no page zoom: the frame stays put, the sketch zooms instead */
   body { display: grid; grid-template: "top top" auto "rail stage" 1fr "foot foot" auto / auto 1fr; height: 100svh; }
   .top { grid-area: top; display: flex; align-items: center; gap: 2px; padding: calc(4px + env(safe-area-inset-top, 0px)) 6px 4px;
     background: var(--panel); border-bottom: 1px solid var(--line); }
@@ -32,6 +33,7 @@
   .ib.on { background: var(--accent); color: #0b2340; border-color: var(--accent); }
   .ib[disabled] { opacity: .35; pointer-events: none; }
   .ib .more { position: absolute; right: 2px; bottom: 2px; width: 0; height: 0; border-left: 5px solid transparent; border-bottom: 5px solid currentColor; opacity: .7; }
+  .ib .lb { display: none; }
   .sep { width: 1px; height: 22px; background: var(--line); margin: 0 4px; }
   .rail { grid-area: rail; display: flex; flex-direction: column; gap: 2px; padding: 6px 4px; background: var(--panel); border-right: 1px solid var(--line); }
   .rail .sep { width: 22px; height: 1px; margin: 4px auto; }
@@ -66,11 +68,24 @@
   #insp label { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin: 3px 0; color: var(--muted); }
   #insp input { width: 78px; font: inherit; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: var(--r); padding: 2px 4px; }
   #insp .v { color: var(--ink); }
+  /* Touch screens: bigger buttons with their names under them */
+  @media (pointer: coarse) {
+    .top { overflow-x: auto; scrollbar-width: none; }
+    .ib { width: auto; min-width: 44px; height: 44px; padding: 0 3px; display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; flex: none; }
+    .ib .lb { display: block; font: 8px/1 var(--mono); color: var(--muted); max-width: 54px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .ib.on .lb { color: inherit; }
+    .ib svg { width: 18px; height: 18px; }
+    .rail { overflow-y: auto; scrollbar-width: none; padding: 4px 3px; }
+    .rail .ib, #fly .ib { width: 56px; }
+    #fly { flex-wrap: wrap; max-width: calc(100vw - 80px); }
+    .ib:hover { background: transparent; border-color: transparent; }
+    .ib.on:hover { background: var(--accent); }
+  }
 </style>
 </head>
 <body>
 <div class="top">
-  <a class="ib" href="../hub/" data-tip="PEEN hub"><span style="font:11px var(--pixel)">◀</span></a>
+  <a class="ib" href="../hub/" data-lb="Hub" data-tip="PEEN hub"><span style="font:11px var(--pixel)">◀</span></a>
   <span class="brand">FIZIX</span>
   <button class="ib" id="undoBtn" data-tip="Undo · Ctrl+Z"></button>
   <button class="ib" id="redoBtn" data-tip="Redo · Ctrl+Shift+Z"></button>
@@ -78,9 +93,9 @@
   <button class="ib" id="libBtn" data-tip="Machines"></button>
   <span class="sep"></span>
   <button class="ib" id="save" data-tip="Save · Ctrl+S"></button>
-  <button class="ib" id="open" data-tip="Open saved"></button>
-  <button class="ib" id="copyJson" data-tip="Copy drawing as text"></button>
-  <button class="ib" id="pasteJson" data-tip="Paste drawing from text"></button>
+  <button class="ib" id="open" data-lb="Open" data-tip="Open saved"></button>
+  <button class="ib" id="copyJson" data-lb="Copy" data-tip="Copy drawing as text"></button>
+  <button class="ib" id="pasteJson" data-lb="Paste" data-tip="Paste drawing from text"></button>
   <button class="ib" id="clear" data-tip="Clear"></button>
 </div>
 <div class="rail" id="rail"></div>
@@ -88,15 +103,15 @@
 <div class="foot">
   <button class="ib" id="play" data-tip="Play · Space\nRuns time. Stop puts everything back."></button>
   <span class="readout" id="clock"></span>
-  <button class="ib" id="speed" style="width:auto;padding:0 8px;font:11px var(--mono)" data-tip="Play speed · [ and ]\nSlow it down to see a snap happen, speed it up to see it settle. \\ resets.">1×</button>
-  <button class="ib" id="viewBtn" style="width:auto;padding:0 8px;font:10px var(--pixel);letter-spacing:.08em" data-tip="View · Tab\nFront, back, top or bottom. From above, parts drag on the table unless they float."></button>
+  <button class="ib" id="speed" data-nolb style="width:auto;padding:0 8px;font:11px var(--mono)" data-tip="Play speed · [ and ]\nSlow it down to see a snap happen, speed it up to see it settle. \\ resets.">1×</button>
+  <button class="ib" id="viewBtn" data-nolb style="width:auto;padding:0 8px;font:10px var(--pixel);letter-spacing:.08em" data-tip="View · Tab\nFront, back, top or bottom. From above, parts drag on the table unless they float."></button>
   <span class="sep"></span>
   <button class="ib" id="fire" data-tip="Fire · Enter\nLets go every catch now. Catches also let go by themselves after their delay."></button>
   <span class="sep"></span>
   <button class="ib on" id="grav" data-tip="Gravity"></button>
   <button class="ib" id="air" data-tip="Air\nDrag on anything solid: ½ρCdAv². Set Cd per part."></button>
   <button class="ib on" id="forces" data-tip="Forces\n<span class=chip style=background:#7fd4ff></span>pull <span class=chip style=background:#ff8a7a></span>push <span class=chip style=background:#9cff8a></span>reaction"></button>
-  <button class="ib on" id="snap" data-tip="Snap to grid · G\nHold Alt to draw freeform."></button>
+  <button class="ib on" id="snap" data-lb="Snap" data-tip="Snap to grid · G\nHold Alt to draw freeform."></button>
   <button class="ib" id="groundBtn" data-tip="Ground"></button>
   <button class="ib" id="unload" data-tip="Unload\nBack to the drawn shape."></button>
   <button class="ib" id="fit" data-tip="Fit · Z"></button>

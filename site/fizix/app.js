@@ -218,6 +218,35 @@ const pos = (e) => { const r = cv.getBoundingClientRect(); return [e.clientX - r
 let press = null;
 const editing = () => !playing;
 
+// Two fingers on the sketch: pinch to zoom, drag to pan. Whatever the first finger started is dropped.
+const touches = new Map(); let pinch = null, pinched = false;
+const pinchMid = () => { const [a, b] = [...touches.values()]; return { mid: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], d: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1 }; };
+cv.addEventListener('pointerdown', (e) => {
+  if (e.pointerType !== 'touch') return;
+  touches.set(e.pointerId, pos(e));
+  if (touches.size >= 2) {
+    if (press) clearTimeout(press.timer); press = null; drag = null; hoverTg = null;
+    const { mid, d } = pinchMid(); pinch = { d0: d, s0: view.s, w: toW(...mid) }; pinched = true;
+    e.stopImmediatePropagation();
+  }
+}, true);
+cv.addEventListener('pointermove', (e) => {
+  if (!touches.has(e.pointerId)) return;
+  touches.set(e.pointerId, pos(e));
+  if (pinch && touches.size >= 2) {
+    const { mid, d } = pinchMid();
+    view.s = Math.max(2, Math.min(120, pinch.s0 * d / pinch.d0));
+    const [nx, ny] = toW(...mid); view.x += pinch.w[0] - nx; view.y += pinch.w[1] - ny;
+    e.stopImmediatePropagation();
+  } else if (pinched) e.stopImmediatePropagation();
+}, true);
+const touchEnd = (e) => {
+  if (!touches.delete(e.pointerId)) return;
+  if (touches.size < 2) pinch = null;
+  if (pinched) { e.stopImmediatePropagation(); drag = null; if (!touches.size) pinched = false; }
+};
+cv.addEventListener('pointerup', touchEnd, true);
+cv.addEventListener('pointercancel', touchEnd, true);
 cv.addEventListener('pointerdown', (e) => {
   hideMenus(); mods = { shift: e.shiftKey, alt: e.altKey };
   if (e.button === 2) return;
@@ -686,6 +715,15 @@ function renderRail() {
     const t = g.find((x) => x.id === groupPick[gi]);
     return `<button class="ib${g.some((x) => x.id === tool) ? ' on' : ''}" data-g="${gi}" data-tip="${t.tip}${g.length > 1 ? '\\nHold or right-click for more.' : ''}">${icon(t.id)}${g.length > 1 ? '<i class="more"></i>' : ''}</button>`;
   }).join('<span class="sep"></span>');
+  addLabels($('rail'));
+}
+// Names under the buttons (shown on touch screens): the tip's first line, or data-lb.
+function addLabels(root) {
+  root.querySelectorAll('.ib[data-tip]').forEach((b) => {
+    if (b.querySelector('.lb') || 'nolb' in b.dataset) return;
+    const name = b.dataset.lb || b.dataset.tip.split(/\\n|\n/)[0].split(' · ')[0].trim();
+    b.insertAdjacentHTML('beforeend', `<span class="lb">${name}</span>`);
+  });
 }
 let railPress = null;
 $('rail').addEventListener('pointerdown', (e) => {
@@ -703,7 +741,7 @@ function openFly(gi, b) {
   const el = $('fly'), r = b.getBoundingClientRect();
   el.innerHTML = TOOLS[gi].map((t) => `<button class="ib${t.id === tool ? ' on' : ''}" data-t="${t.id}" data-tip="${t.tip}">${icon(t.id)}</button>`).join('');
   el.onclick = (e) => { const d = e.target.closest('[data-t]'); if (d) { setTool(d.dataset.t); hideMenus(); } };
-  showPop(el, r.right + 4, r.top, 'flex');
+  addLabels(el); showPop(el, r.right + 4, r.top, 'flex');
 }
 function setTool(id) {
   tool = id; ropePath = null; bodyPts = null; beltFrom = -1;
@@ -715,15 +753,28 @@ function setTool(id) {
 const tt = $('tt');
 document.addEventListener('pointerover', (e) => {
   const el = e.target.closest('[data-tip]'); if (!el || e.pointerType === 'touch') return;
-  const [first, ...rest] = el.dataset.tip.split('\\n');
+  showTip(el);
+});
+// Touch: press and hold a button (not a rail group, which holds for more tools) to read its tip.
+let tipHold = null, tipShown = false;
+document.addEventListener('pointerdown', (e) => {
+  clearTimeout(tipHold); tipShown = false;
+  const el = e.target.closest('[data-tip]'); if (!el || e.pointerType !== 'touch' || el.dataset.g) return;
+  tipHold = setTimeout(() => { tipShown = true; showTip(el); }, 450);
+}, true);
+document.addEventListener('pointerup', () => { clearTimeout(tipHold); if (tipShown) setTimeout(() => { tt.style.display = 'none'; }, 1800); }, true);
+document.addEventListener('click', (e) => { if (tipShown && e.target.closest('[data-tip]')) { e.stopPropagation(); e.preventDefault(); tipShown = false; } }, true); // reading isn't pressing
+document.addEventListener('gesturestart', (e) => e.preventDefault()); // iOS: no page zoom
+function showTip(el) {
+  const [first, ...rest] = el.dataset.tip.split(/\\n|\n/);
   tt.innerHTML = `<b>${first}</b>${rest.length ? '\n' + rest.join('\n') : ''}`; tt.style.display = 'block';
   const r = el.getBoundingClientRect(), w = tt.getBoundingClientRect();
   const side = el.closest('.rail, #fly');
   tt.style.left = Math.min(innerWidth - w.width - 4, side ? r.right + 8 : r.left) + 'px';
   tt.style.top = Math.max(4, side ? r.top + 4 : el.closest('.foot') ? r.top - w.height - 6 : r.bottom + 6) + 'px';
-});
+}
 document.addEventListener('pointerout', (e) => { if (e.target.closest('[data-tip]')) tt.style.display = 'none'; });
-document.addEventListener('pointerdown', (e) => { tt.style.display = 'none'; if (!e.target.closest('.pop') && !e.target.closest('#rail')) hideMenus(); });
+document.addEventListener('pointerdown', (e) => { if (!tipShown) tt.style.display = 'none'; if (!e.target.closest('.pop') && !e.target.closest('#rail')) hideMenus(); });
 
 // ---------- Inspector ----------
 function renderInspector() {
@@ -1227,7 +1278,7 @@ function togglePlay() {
 function toggleGround() { model.ground = model.ground == null ? GROUND_Y : null; syncChrome(); }
 function syncChrome() {
   $('viewBtn').textContent = vw().label.toUpperCase();
-  $('play').innerHTML = icon(playing ? 'stop' : 'play'); $('play').classList.toggle('on', playing);
+  $('play').innerHTML = icon(playing ? 'stop' : 'play') + `<span class="lb">${playing ? 'Stop' : 'Play'}</span>`; $('play').classList.toggle('on', playing);
   $('grav').classList.toggle('on', gravity); $('forces').classList.toggle('on', showForces); $('snap').classList.toggle('on', snapOn);
   $('groundBtn').classList.toggle('on', model.ground != null);
   for (const id of ['save', 'open', 'pasteJson', 'clear', 'unload', 'libBtn', 'undoBtn', 'redoBtn']) $(id).disabled = playing;
@@ -1248,6 +1299,7 @@ function openLib() {
 
 const icons = { fire: 'fire', air: 'air', undoBtn: 'undo', redoBtn: 'redo', libBtn: 'library', save: 'save', open: 'open', copyJson: 'copy', pasteJson: 'paste', clear: 'clear', grav: 'gravity', forces: 'forces', snap: 'snap', groundBtn: 'ground', unload: 'unload', fit: 'fit' };
 for (const [id, ic] of Object.entries(icons)) $(id).innerHTML = icon(ic);
+addLabels(document);
 $('libBtn').onclick = (e) => { e.stopPropagation(); $('lib').style.display === 'block' ? hideMenus() : openLib(); };
 $('play').onclick = togglePlay;
 $('undoBtn').onclick = undo;
