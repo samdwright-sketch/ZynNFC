@@ -57,6 +57,7 @@ LINK_TYPES.rod.rigid = true;
 export const TOOLS = [
   [
     { id: 'select', key: 'v', tip: 'Select · V\nDrag empty space to box-select, Shift adds.\nRight-click or hold for options.' },
+    { id: 'text', tip: 'Text\nTap to write a note (no physics). Tap a note to edit it, drag to move it.\nRight-click a note: size, delete.' },
     { id: 'pan', key: 'h', tip: 'Pan · H\nOr drag with the middle button.' },
     { id: 'erase', key: 'x', tip: 'Erase · X' },
   ],
@@ -75,7 +76,8 @@ export const TOOLS = [
     { id: 'leaf', tip: 'Flat spring\nDrag from the root to the tip. A printed strip that bends:\ncantilever snaps, spoon catapults, flexure arms.\nThe root is clamped if it lands on a pin. Right-click: thickness, width, material.' },
     { id: 'flex', tip: 'Bend spring\nTap a joint with two members: it resists that angle changing.\nLiving hinges, torsion springs, return springs on levers.' },
     { id: 'limit', tip: 'Stop\nA limit, not a member: slack until pulled past its drawn length.\nRight-click to set a shortest length too, for a hinge that swings between two stops.' },
-    { id: 'body', tip: 'Solid\nTap corners, tap the first again (or Enter) to close.\nA rigid shape that tumbles, stacks and snags: a bolt, a candy, a gate.\nMass from its area, 1 cm deep, in its material. Right-click to change.' },
+    { id: 'shape', tip: 'Shape\nDrag out a box: circle, polygon, ring, arrow, star…\nPick the shape when you choose the tool, or tap the tool again.\nA solid like any other: tumbles, stacks, takes a material.' },
+    { id: 'body', tip: 'Solid\nTap corners, tap the first again (or Enter) to close.\nUndo (Ctrl Z) takes back the last corner.\nA rigid shape that tumbles, stacks and snags: a bolt, a candy, a gate.\nMass from its area, 1 cm deep, in its material. Right-click to change.' },
   ],
   [
     { id: 'pin', key: 'p', tip: 'Pivot · P\nFixed pin. Shows its reaction.' },
@@ -160,13 +162,17 @@ export function solid(m, pts, o = {}) {
   pts.forEach(([x0, y0], i) => { const [x1, y1] = pts[(i + 1) % pts.length], c = x0 * y1 - x1 * y0; A += c; cx += (x0 + x1) * c; cy += (y0 + y1) * c; });
   A /= 2; cx /= 6 * A; cy /= 6 * A;
   const mass = kg ?? Math.max(1e-4, Math.abs(A) * depth * MATERIALS[mat].rho / 1000);
-  const v = pts.map(([x, y]) => m.n(x, y, { body: id, group: id, r: 0.1, kg: mass / 3 / pts.length, em: mass / pts.length, mat }));
+  const v = pts.map(([x, y]) => m.n(x, y, { body: id, group: id, r: 0.1, kg: mass / 3 / pts.length, em: mass / pts.length, mat, ...(pts.length > 8 ? { kc: +(8 / pts.length).toFixed(3) } : {}) })); // kc: many corners share a landing, each softer
   const core = m.n(cx, cy, { body: id, group: id, core: true, kg: mass * 2 / 3 });
-  const K = Math.min(BODY_K, KMASS * mass / 3 / pts.length);
+  // every corner is braced to every other, so many corners add up: soften each brace to keep the sum steady
+  const K = Math.min(BODY_K, KMASS * mass / 3 / pts.length) * Math.min(1, 6 / Math.min(pts.length, 8));
   const k = (a, b) => +(K * Math.hypot(m.nodes[a].x - m.nodes[b].x, m.nodes[a].y - m.nodes[b].y) / 10).toFixed(2);
   v.forEach((a, i) => { const b = v[(i + 1) % v.length]; m.l('hull', [a, b], { body: id, k: k(a, b), ...(mat !== 'pla' ? { mat } : {}) }); });
-  for (let i = 0; i < v.length; i++) for (let j = i + 2; j < v.length; j++) if (!(i === 0 && j === v.length - 1)) m.l('hull', [v[i], v[j]], { body: id, hidden: true, ghost: true, k: k(v[i], v[j]) });
-  for (const a of v) m.l('hull', [a, core], { body: id, hidden: true, ghost: true, k: k(a, core) });
+  const nv = v.length, pairs = new Set(), soft = (x) => nv > 8 ? +Math.min(x, K * 0.25).toFixed(2) : x; // big outlines: braces no stiffer than a short edge, so the step can stay long
+  if (nv <= 8) { for (let i = 0; i < nv; i++) for (let j = i + 2; j < nv; j++) if (!(i === 0 && j === nv - 1)) pairs.add(i + ',' + j); }
+  else for (let i = 0; i < nv; i++) for (const s of [2, Math.round(nv / 4), Math.floor(nv / 2)]) { const j = (i + s) % nv, a = Math.min(i, j), b = Math.max(i, j); if (b - a > 1 && !(a === 0 && b === nv - 1)) pairs.add(a + ',' + b); } // big outlines: a sparse truss, still rigid
+  for (const ab of pairs) { const [a, b] = ab.split(',').map(Number); m.l('hull', [v[a], v[b]], { body: id, hidden: true, ghost: true, k: soft(k(v[a], v[b])) }); }
+  for (const a of v) m.l('hull', [a, core], { body: id, hidden: true, ghost: true, k: soft(k(a, core)) });
   return { id, corners: v, core };
 }
 // Shapes for solid(), centred on 0,0, pointing +x.
@@ -664,3 +670,45 @@ export const PRESETS = [
   { group: 'Stunts', id: 'rickety', name: 'Rickety bridge', make() {
     const m = model(60); bridgeOver(m, 80, 4, 30); stickman(m, -74, 0, 25); stickman(m, -58, 0, 25); return m; } },
 ];
+
+// Office-style shapes for the Shape tool: outlines in a unit box (-0.5..0.5), scaled to the dragged box.
+const ring = (n, r, a0 = 0, a1 = 2 * Math.PI, ry = r) => Array.from({ length: n }, (_, i) => { const a = a0 + (a1 - a0) * i / (n - 1); return [r * Math.cos(a), ry * Math.sin(a)]; });
+const ngon = (n) => Array.from({ length: n }, (_, i) => { const a = -Math.PI / 2 + 2 * Math.PI * i / n; return [0.5 * Math.cos(a), 0.5 * Math.sin(a)]; });
+const starP = (n, inner) => Array.from({ length: 2 * n }, (_, i) => { const a = -Math.PI / 2 + Math.PI * i / n, r = i % 2 ? inner : 0.5; return [r * Math.cos(a), r * Math.sin(a)]; });
+const E = 0.06; // the slit that lets a ring be one outline
+export const SHAPE_KINDS = {
+  circle: { label: 'Circle', square: true, pts: () => ring(12, 0.5, 0, 2 * Math.PI * 11 / 12) },
+  oval: { label: 'Oval', pts: () => ring(12, 0.5, 0, 2 * Math.PI * 11 / 12) },
+  rect: { label: 'Rectangle', pts: () => [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]] },
+  rounded: { label: 'Rounded rectangle', pts: () => [[0.3, -0.3], [0.3, 0.3], [-0.3, 0.3], [-0.3, -0.3]].flatMap(([cx, cy], q) => ring(4, 0.2, (q - 1) * Math.PI / 2, q * Math.PI / 2).map(([x, y]) => [cx + x, cy + y])) },
+  tri: { label: 'Triangle', pts: () => [[0, -0.5], [0.5, 0.5], [-0.5, 0.5]] },
+  right: { label: 'Right triangle', pts: () => [[-0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]] },
+  ...Object.fromEntries([4, 5, 6, 7, 8, 9, 10, 11, 12].map((n) => [`poly${n}`, { label: `${['', '', '', '', 'Square (4)', 'Pentagon', 'Hexagon', 'Heptagon', 'Octagon', 'Nonagon', 'Decagon', 'Hendecagon', 'Dodecagon'][n]}${n > 4 ? ` (${n})` : ''}`, square: true, pts: () => n === 4 ? [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]] : ngon(n) }])),
+  diamond: { label: 'Diamond', pts: () => [[0, -0.5], [0.5, 0], [0, 0.5], [-0.5, 0]] },
+  para: { label: 'Parallelogram', pts: () => [[-0.25, -0.5], [0.5, -0.5], [0.25, 0.5], [-0.5, 0.5]] },
+  trap: { label: 'Trapezoid', pts: () => [[-0.25, -0.5], [0.25, -0.5], [0.5, 0.5], [-0.5, 0.5]] },
+  semi: { label: 'Semicircle', pts: () => ring(14, 0.5, Math.PI, 2 * Math.PI, 1).map(([x, y]) => [x, 0.5 + y]) },
+  chord: { label: 'Circle chord', pts: () => ring(16, 0.5, Math.PI * 0.75, Math.PI * 2.25) },
+  pie: { label: 'Pie (three quarters)', pts: () => [[0, 0], ...ring(16, 0.5, Math.PI / 2, Math.PI * 2)] },
+  torus: { label: 'Torus (ring)', pts: () => [...ring(11, 0.5, E, 2 * Math.PI - E), ...ring(9, 0.3, 2 * Math.PI - E * 1.6, E * 1.6)] },
+  arch: { label: 'Semi-torus (arch)', pts: () => [...ring(12, 0.5, Math.PI, 2 * Math.PI, 1), ...ring(12, 0.25, 2 * Math.PI, Math.PI, 0.5)].map(([x, y]) => [x, 0.5 + y]) },
+  moon: { label: 'Moon', pts: () => [...ring(14, 0.5, Math.PI / 2, Math.PI * 1.5), ...ring(12, 0.2, Math.PI * 1.5, Math.PI / 2, 0.5)] },
+  arrow: { label: 'Giant arrow', pts: () => [[-0.5, -0.2], [0.1, -0.2], [0.1, -0.5], [0.5, 0], [0.1, 0.5], [0.1, 0.2], [-0.5, 0.2]] },
+  arrow2: { label: 'Double arrow', pts: () => [[-0.5, 0], [-0.2, -0.5], [-0.2, -0.2], [0.2, -0.2], [0.2, -0.5], [0.5, 0], [0.2, 0.5], [0.2, 0.2], [-0.2, 0.2], [-0.2, 0.5]] },
+  chevron: { label: 'Chevron', pts: () => [[-0.5, -0.5], [0.1, -0.5], [0.5, 0], [0.1, 0.5], [-0.5, 0.5], [-0.1, 0]] },
+  star5: { label: 'Star (5)', square: true, pts: () => starP(5, 0.2) },
+  star6: { label: 'Star (6)', square: true, pts: () => starP(6, 0.27) },
+  plus: { label: 'Cross', pts: () => [[-0.17, -0.5], [0.17, -0.5], [0.17, -0.17], [0.5, -0.17], [0.5, 0.17], [0.17, 0.17], [0.17, 0.5], [-0.17, 0.5], [-0.17, 0.17], [-0.5, 0.17], [-0.5, -0.17], [-0.17, -0.17]] },
+  ell: { label: 'L-shape', pts: () => [[-0.5, -0.5], [-0.15, -0.5], [-0.15, 0.15], [0.5, 0.15], [0.5, 0.5], [-0.5, 0.5]] },
+  heart: { label: 'Heart', pts: () => Array.from({ length: 14 }, (_, i) => { const t = 2 * Math.PI * i / 14; return [16 * Math.sin(t) ** 3 / 34, -(13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t)) / 34 - 0.05]; }) },
+  drop: { label: 'Teardrop', pts: () => [[0.5, -0.5], ...ring(16, 0.5, 0, Math.PI * 1.5)] },
+};
+// The outline for a kind in the box (x0, y0)-(x1, y1), corners de-duplicated.
+export function shapeIn(kind, x0, y0, x1, y1) {
+  const d = SHAPE_KINDS[kind]; let w = x1 - x0, h = y1 - y0;
+  if (d.square) { const s = Math.max(Math.abs(w), Math.abs(h)); w = Math.sign(w || 1) * s; h = Math.sign(h || 1) * s; }
+  const cx = x0 + w / 2, cy = y0 + h / 2, out = [];
+  for (const [u, v] of d.pts()) { const p = [+(cx + u * Math.abs(w)).toFixed(2), +(cy + v * Math.abs(h)).toFixed(2)]; const q = out[out.length - 1]; if (!q || Math.hypot(q[0] - p[0], q[1] - p[1]) > 0.05) out.push(p); }
+  if (out.length > 2 && Math.hypot(out[0][0] - out.at(-1)[0], out[0][1] - out.at(-1)[1]) < 0.05) out.pop();
+  return out;
+}
