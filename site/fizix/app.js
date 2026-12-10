@@ -296,7 +296,8 @@ cv.addEventListener('pointerdown', (e) => {
   if (T === 'person' || T === 'anvil' || T === 'boulder') {
     const tg = target(sx, sy); const [x, y] = tg.kind === 'point' ? [tg.x, tg.y] : toW(sx, sy);
     const m = { figs: model.figs, n: (x, y, o) => addNode(x, y, o), l: (type, path, o) => addLink(type, path, o) };
-    if (T === 'person') stickman(m, x, y); else if (T === 'anvil') anvil(m, x, y); else boulder(m, x, y - 6);
+    if (T === 'person') { drag = { kind: 'sam', x, y, cur: [sx, sy] }; return; } // drag up to set his height
+    if (T === 'anvil') anvil(m, x, y); else boulder(m, x, y - 6);
     return;
   }
   if (T === 'force') { drag = { kind: 'force', i: resolve(target(sx, sy)), cur: [sx, sy] }; return; }
@@ -452,6 +453,9 @@ cv.addEventListener('pointerup', (e) => {
       if (tg.kind === 'node') mergeNode(js[js.length - 1], tg.i);
       if (root) mergeNode(js[0], drag.a);
     }
+  } else if (drag?.kind === 'sam') { // a tap: standard 21 cm SAM; a drag up: that tall
+    const h = drag.y - toW(sx, sy)[1], size = h > 2 ? Math.max(0.1, +(h / 21).toFixed(2)) : 1;
+    stickman({ figs: model.figs, n: (x, y, o) => addNode(x, y, o), l: (t, p, o) => addLink(t, p, o) }, Math.round(drag.x), Math.round(drag.y), 0, size);
   } else if (drag?.kind === 'force') {
     const p = model.nodes[drag.i], [x, y] = toW(sx, sy), fx = x - p.x, fy = y - p.y;
     p.force = Math.hypot(fx, fy) < 1 ? null : [+(fx * 2).toFixed(1), +(fy * 2).toFixed(1)];
@@ -1145,6 +1149,9 @@ function draw() {
 
   // gestures
   if (beltFrom >= 0 && model.nodes[beltFrom]) { const p = model.nodes[beltFrom], [x, y] = toS(p.x, p.y); ctx.strokeStyle = COL.sel; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.arc(x, y, p.wheel.R * view.s + 4, 0, 7); ctx.stroke(); ctx.setLineDash([]); }
+  if (drag?.kind === 'sam' && drag.cur) { const [x, y] = toS(drag.x, drag.y), h = Math.max(0, y - drag.cur[1]), cm = h / view.s;
+    ctx.strokeStyle = COL.sel; ctx.setLineDash([4, 3]); ctx.beginPath(); ctx.moveTo(x - 6, y); ctx.lineTo(x + 6, y); ctx.moveTo(x, y); ctx.lineTo(x, y - h); ctx.moveTo(x - 6, y - h); ctx.lineTo(x + 6, y - h); ctx.stroke(); ctx.setLineDash([]);
+    label(x + 30, y - h / 2, cm > 2 ? `${cm.toFixed(0)} cm (×${(cm / 21).toFixed(2)})` : 'tap: 21 cm', COL.muted); }
   if (drag?.kind === 'wheel' && drag.cur) { const p = model.nodes[drag.i], [x, y] = toS(p.x, p.y), r = Math.hypot(drag.cur[0] - x, drag.cur[1] - y);
     ctx.strokeStyle = COL.sel; ctx.setLineDash([4, 3]); ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.stroke(); ctx.setLineDash([]); label(x, y - r - 10, `R ${(r / view.s).toFixed(1)} cm`, COL.muted); }
   if (hoverTg && hover) {
