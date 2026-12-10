@@ -94,7 +94,7 @@ export const TOOLS = [
     { id: 'motor', key: 'y', tip: 'Motor · Y\nTap a wheel: clockwise, anticlockwise, off.' },
   ],
   [
-    { id: 'person', key: 'u', tip: 'SAM · U\nSubject for Anomaly Modeling: the human element\nof stupidity and squishiness. Right-click to walk, run or resize.\nOff by default: add him when you want a test dummy.' },
+    { id: 'person', key: 'u', tip: 'SAM · U\nSubject for Anomaly Modeling: the human element\nof stupidity and squishiness. Tap: 21 cm tall; drag up: as tall as you drag.\nRight-click (or hold) him to walk, run or resize.\nOff by default: add him when you want a test dummy.' },
     { id: 'anvil', key: 'a', tip: 'Anvil · A\n30 kg. Waits for Play.' },
     { id: 'boulder', key: 'b', tip: 'Boulder · B\n60 kg, rolls. Waits for Play.' },
   ],

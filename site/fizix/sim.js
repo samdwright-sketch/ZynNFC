@@ -390,6 +390,17 @@ export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic 
     if (dynamic && p.fig && figs[p.fig] && -vn > (p.head ? KO_HEAD : KO_BODY) * Math.sqrt(figs[p.fig].size || 1)) figs[p.fig].ko = true; // bigger SAM, same fall in his heights
     return vn;
   }
+  // Joints with no size of their own (a dropped weight, a frame's corner) still stop at the ground and on curves, as points.
+  const isCol = new Uint8Array(N); for (const i of cols) isCol[i] = 1;
+  for (let i = 0; i < N; i++) {
+    const p = nodes[i]; if (isCol[i] || p.pin || p.on || frozen(p)) continue;
+    if (m.ground != null && !flat && p.y > m.ground) contact(i, 0, -1, p.y - m.ground, null, muOf(nodeMat(p), m.groundMat || 'concrete'));
+    for (const c of m.curves || []) {
+      if ((p.layer || 0) !== (c.layer || 0)) continue;
+      const th = c.half ?? 0.3, h = curveNearest(c, p.x, p.y, th);
+      if (h && h.d < th) contact(i, h.nx, h.ny, th - h.d, null, muOf(nodeMat(p), c.mat || 'wood'));
+    }
+  }
   for (const i of cols) {
     const p = nodes[i];
     if (m.ground != null && !flat) { const pen = p.y + p.r - m.ground; if (pen > 0) contact(i, 0, -1, pen, null, muOf(nodeMat(p), m.groundMat || 'concrete')); }
