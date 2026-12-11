@@ -97,7 +97,7 @@ details.hit { border-color: var(--brass); }
 /* Forms */
 .fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
 label.f { display: block; font-size: 11px; color: var(--muted); }
-label.f input, label.f select, .inp { display: block; width: 100%; margin-top: 3px; padding: 8px; background: var(--page); border: 1px solid var(--line); color: var(--ink); }
+label.f input, label.f select, label.f textarea, .inp { display: block; width: 100%; margin-top: 3px; padding: 8px; background: var(--page); border: 1px solid var(--line); color: var(--ink); }
 .inp { margin-top: 0; width: auto; }
 label.f input:focus, .inp:focus { outline: 1px solid var(--brass); border-color: var(--brass); }
 .out { margin-top: 12px; padding: 10px 12px; background: var(--raise); border-left: 3px solid var(--emerald-hi); }
@@ -161,3 +161,15 @@ footer em { font-style: italic; }
 .c ul.chips, .c ul.legend, .c ul.bars, .c ul.rules { padding-left: 0; }
 .c .chips li + li, .c .legend li + li { margin-top: 0; }
 .c .bars li + li { margin-top: 6px; }
+
+/* Logs */
+label.f textarea { display: block; width: 100%; margin-top: 3px; padding: 8px; background: var(--page); border: 1px solid var(--line); color: var(--ink); resize: vertical; font: inherit; }
+label.f textarea:focus { outline: 1px solid var(--brass); border-color: var(--brass); }
+label.f.wide { grid-column: 1 / -1; }
+.logbar { align-items: center; margin-bottom: 10px; }
+.logbar .note { margin-left: auto; }
+.btn.ghost { background: transparent; border-color: var(--line); }
+.logform { margin-bottom: 10px; }
+.logrow { margin-bottom: 8px; padding: 10px 12px; background: var(--page); border: 1px solid var(--line); border-left: 3px solid var(--brass); overflow-wrap: anywhere; }
+.logrow .lk { color: var(--muted); font-size: 11px; margin-right: 4px; }
+.logact { margin-top: 8px; }

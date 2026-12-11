@@ -12,6 +12,7 @@
     { id: 'guides', label: 'Guides', icon: '📘' },
     { id: 'rules', label: 'Rules of thumb', icon: '📏' },
     { id: 'calcs', label: 'Calculators', icon: '🧮' },
+    { id: 'logs', label: 'Logs', icon: '📓' },
     { id: 'glossary', label: 'Glossary', icon: '🔤' },
   ];
   const PINNED = [
@@ -19,7 +20,7 @@
     { icon: '🎡', name: 'Pump-rate wheel', to: 's/patch/diagrams/patch-diagram-pump-wheel' },
     { icon: '🌡️', name: 'Temperature ladder', to: 's/grill/diagrams/grill-diagram-temp-ladder' },
   ];
-  const TYPE_CAT = { diagram: 'diagrams', guide: 'guides', rule: 'rules', glossary: 'glossary' };
+  const TYPE_CAT = { diagram: 'diagrams', guide: 'guides', rule: 'rules', glossary: 'glossary', log: 'logs' };
 
   let sections = [];
   const secById = (id) => sections.find((s) => s.id === id);
@@ -47,6 +48,7 @@
     if (cat === 'guides') return `<details class="item" data-eid="${esc(e.id)}"><summary>${esc(e.title)}</summary><div class="c">${md(e.body)}${src(e)}</div></details>`;
     if (cat === 'glossary') return `<details class="item" data-eid="${esc(e.id)}"><summary>${esc(e.title)}</summary><div class="c">${md(e.body)}${src(e)}</div></details>`;
     if (cat === 'diagrams') return `<details class="item" data-eid="${esc(e.id)}" data-mount><summary>${esc(e.title)}</summary><div class="c">${e.body ? `<p class="note" style="margin-bottom:10px">${esc(e.body)}</p>` : ''}<div class="w"></div>${src(e)}</div></details>`;
+    if (cat === 'logs') return `<details class="item" data-eid="${esc(e.id)}" data-mount><summary>${esc(e.title)}</summary><div class="c"><div class="w"></div></div></details>`;
     return '';
   }
 

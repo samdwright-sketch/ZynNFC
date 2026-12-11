@@ -1,5 +1,5 @@
 /* Evan's Almanac widgets: diagram points, pump cards, the pump-rate wheel,
-   interactive charts, calculators and the converter. Plain browser JS.
+   interactive charts, calculators, the converter and the saved logs. Plain browser JS.
    Needs calc.js (CALCS, UNITS, convert) loaded first. */
 (() => {
   'use strict';
@@ -239,10 +239,78 @@
     units();
   }
 
-  // Mount the right widget for a diagram entry.
+
+  // ---------- Logs: rows saved per account in the database ----------
+  const NUMERIC = /\b(m|kg|bar|in|km|cost|score|putts|minutes|hours|spm|carry|total|weight|girth|length)\b/i;
+  const LONG = /^(notes?|what happened|fix|action|verdict)$/i;
+  const today = () => new Date().toLocaleDateString('en-CA');
+  const csvCell = (v) => { let s = String(v == null ? '' : v); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+
+  function log(el, e) {
+    const fields = (e.data && e.data.fields) || [];
+    let rows = [], editing = null;
+    el.innerHTML = `<div class="row logbar"><button type="button" class="btn" data-a="add">Add row</button><button type="button" class="btn" data-a="csv">Export CSV</button><span class="note" data-n></span></div>
+      <form class="panel logform hidden" autocomplete="off"><div class="fields">${fields.map((f, i) => `<label class="f${LONG.test(f) ? ' wide' : ''}">${esc(f)}${LONG.test(f)
+        ? `<textarea data-i="${i}" rows="2"></textarea>`
+        : `<input data-i="${i}" type="${/^date$/i.test(f) ? 'date' : 'text'}"${NUMERIC.test(f) ? ' inputmode="decimal"' : ''}>`}</label>`).join('')}</div>
+        <div class="row" style="margin-top:10px"><button type="submit" class="btn">Save</button><button type="button" class="btn ghost" data-a="cancel">Cancel</button><span class="note" data-m></span></div></form>
+      <div class="loglist"><p class="empty">Loading...</p></div>`;
+    const form = el.querySelector('form'), list = el.querySelector('.loglist'), count = el.querySelector('[data-n]'), fmsg = el.querySelector('[data-m]');
+    const input = (i) => form.querySelector(`[data-i="${i}"]`);
+    const draw = () => {
+      count.textContent = rows.length ? rows.length + (rows.length === 1 ? ' row' : ' rows') : '';
+      list.innerHTML = rows.length ? rows.map((r) => `<div class="logrow" data-id="${esc(r.id)}">
+        ${fields.map((f) => { const v = (r.row || {})[f]; return v ? `<div><span class="lk">${esc(f)}</span> ${esc(v)}</div>` : ''; }).join('') || '<div class="empty">(empty)</div>'}
+        <div class="row logact"><button type="button" class="btn ghost" data-a="edit">Edit</button><button type="button" class="btn ghost" data-a="del">Delete</button></div></div>`).join('')
+        : '<p class="empty">Nothing logged yet.</p>';
+    };
+    const open = (r) => {
+      editing = r ? r.id : null; fmsg.textContent = '';
+      fields.forEach((f, i) => { input(i).value = r ? ((r.row || {})[f] || '') : (/^date$/i.test(f) ? today() : ''); });
+      form.classList.remove('hidden'); if (fields.length) input(0).focus();
+    };
+    const close = () => { form.classList.add('hidden'); editing = null; };
+    const load = async () => {
+      try { rows = (await Samdw.rpc('almanac_log_list', { p_entry: e.id })) || []; draw(); }
+      catch { list.innerHTML = '<p class="empty">Could not load this log. Close and reopen to retry.</p>'; }
+    };
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const row = {}; fields.forEach((f, i) => { const v = input(i).value.trim(); if (v) row[f] = v; });
+      if (!Object.keys(row).length) { fmsg.textContent = 'Fill in at least one field.'; return; }
+      fmsg.textContent = 'Saving...';
+      try {
+        const r = await Samdw.rpc('almanac_log_save', { p_entry: e.id, p_id: editing, p_row: row });
+        if (r && r.error) { fmsg.textContent = r.error; return; }
+        close(); await load();
+      } catch { fmsg.textContent = "Couldn't save. Try again."; }
+    });
+    el.addEventListener('click', async (ev) => {
+      const b = ev.target.closest('button[data-a]'); if (!b) return;
+      const a = b.dataset.a, id = b.closest('.logrow') && b.closest('.logrow').dataset.id, r = rows.find((x) => x.id === id);
+      if (a === 'add') open(null);
+      else if (a === 'cancel') close();
+      else if (a === 'edit' && r) { open(r); form.scrollIntoView({ block: 'nearest' }); }
+      else if (a === 'del' && r) {
+        if (!confirm('Delete this row?')) return;
+        try { await Samdw.rpc('almanac_log_delete', { p_id: id }); if (editing === id) close(); await load(); }
+        catch { count.textContent = "Couldn't delete. Try again."; }
+      } else if (a === 'csv') {
+        if (!rows.length) { count.textContent = 'Nothing to export.'; return; }
+        const text = [fields.map(csvCell).join(',')].concat(rows.map((x) => fields.map((f) => csvCell((x.row || {})[f])).join(','))).join('\r\n');
+        const url = URL.createObjectURL(new Blob(['﻿' + text], { type: 'text/csv' }));
+        const link = Object.assign(document.createElement('a'), { href: url, download: e.id.replace(/^[a-z]+-log-/, '') + '.csv' });
+        document.body.appendChild(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+    });
+    load();
+  }
+
+  // Mount the right widget for a diagram or log entry.
   function mount(el, e) {
     const d = e.data || {};
-    if (d.kind === 'hotspots') hotspots(el, e);
+    if (e.type === 'log') log(el, e);
+    else if (d.kind === 'hotspots') hotspots(el, e);
     else if (d.kind === 'pumpcards') pumpcards(el, e);
     else if (d.kind === 'wheel') wheel(el, e);
     else if (d.kind === 'chart' && CHARTS[d.chart]) CHARTS[d.chart](el, e);
