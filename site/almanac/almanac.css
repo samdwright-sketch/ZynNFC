@@ -1,0 +1,66 @@
+/* Evan's Almanac look. Same bones as PEEN (pixel titles, mono text, windows)
+   but flat and square: jewel tones on slate, brass trim, no shadows,
+   no gradients, no animation. */
+:root {
+  color-scheme: dark;
+  --page: #12171c; --panel: #1b232b; --raise: #232d37; --line: #33424f;
+  --ink: #e4dfd3; --muted: #98a2a8;
+  --emerald: #14463f; --brass: #b8924f; --sapphire: #7fa6cf; --garnet: #7a2a37;
+  --mono: "Space Mono", ui-monospace, Menlo, monospace;
+  --pixel: "Silkscreen", "Space Mono", monospace;
+}
+* { box-sizing: border-box; }
+html { background: var(--page); }
+body { margin: 0; min-height: 100svh; color: var(--ink); background: var(--page); font: 14px/1.55 var(--mono); }
+main { max-width: 560px; margin: 0 auto; min-height: 100svh; display: flex; flex-direction: column;
+  padding: calc(24px + env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px))
+           calc(24px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); }
+a { color: var(--sapphire); }
+.hidden { display: none !important; }
+
+/* PEEN bar: back link on the left, wordmark on the right */
+.bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 18px;
+  padding-bottom: 10px; border-bottom: 2px solid var(--brass); }
+.back { font: 400 12px/1 var(--pixel); letter-spacing: .1em; color: var(--ink); text-decoration: none; }
+.back .xp { margin-left: 10px; opacity: .7; }
+.back .xp:empty { margin: 0; }
+.mark { font: 400 18px/1 var(--pixel); letter-spacing: .2em; color: var(--brass); }
+
+/* Window */
+.win { margin-bottom: 18px; background: var(--panel); border: 1px solid var(--line); }
+.titlebar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px;
+  background: var(--emerald); border-bottom: 2px solid var(--brass); font: 400 12px/1.3 var(--pixel); letter-spacing: .08em; }
+.body { padding: 14px; }
+.note { margin: 0; font-size: 12px; color: var(--muted); }
+
+/* Section list */
+.tiles { padding: 0; }
+.tile { display: flex; align-items: center; gap: 12px; padding: 12px 14px; color: inherit; text-decoration: none;
+  border-top: 1px solid var(--line); }
+.tile:first-child { border-top: 0; }
+.tile:hover, .tile:focus-visible { background: var(--raise); outline: none; box-shadow: inset 3px 0 0 var(--brass); }
+.tile .icon { width: 48px; height: 48px; flex: none; display: grid; place-items: center; font-size: 26px;
+  background: var(--raise); border: 1px solid var(--line); }
+.tile .name { font: 400 16px/1.2 var(--pixel); letter-spacing: .04em; }
+.tile .desc { margin-top: 2px; color: var(--muted); font-size: 12px; }
+.tile .go { margin-left: auto; color: var(--brass); font-size: 18px; }
+
+/* Section page */
+.banner { margin: 0 0 14px; padding: 10px 12px; font-size: 12px; background: var(--garnet); border-left: 3px solid var(--ink); }
+.blurb { margin: 0 0 14px; color: var(--muted); }
+h3 { margin: 18px 0 8px; font: 400 11px/1.4 var(--pixel); letter-spacing: .12em; color: var(--brass); text-transform: uppercase; }
+h3:first-child { margin-top: 0; }
+.rules, .guide ol, .guide ul { margin: 0; padding-left: 20px; }
+.rules li + li, .guide li + li { margin-top: 4px; }
+.guide { margin-top: 10px; padding: 10px 12px; background: var(--raise); border-left: 3px solid var(--brass); }
+.guide h4 { margin: 0 0 6px; font: 400 13px/1.3 var(--pixel); letter-spacing: .05em; }
+.guide p { margin: 0; }
+.guide p + p, .guide p + ol, .guide p + ul, .guide ol + p, .guide ul + p { margin-top: 6px; }
+.guide strong, dt { color: var(--ink); font-weight: 700; }
+dl { margin: 0; }
+dt { margin-top: 8px; }
+dd { margin: 0; color: var(--muted); }
+
+.empty { color: var(--muted); }
+footer { margin-top: auto; padding-top: 28px; text-align: center; font-size: 11px; color: var(--muted); letter-spacing: .04em; }
+footer em { font-style: italic; }
