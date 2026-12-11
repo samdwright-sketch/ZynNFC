@@ -17,101 +17,31 @@
 <body>
 <main>
   <div class="bar">
-    <a class="back" id="back" href="../hub/">&larr; PEEN<span class="xp" data-peen-xp></span></a>
+    <a class="back" href="../hub/">&larr; PEEN<span class="xp" data-peen-xp></span></a>
     <span class="mark">PEEN</span>
   </div>
 
+  <div class="nav hidden" id="nav">
+    <div class="row"><button type="button" class="up" id="up" aria-label="Up one level">&lsaquo;</button><div class="crumb" id="crumb"></div></div>
+    <input class="search" id="q" type="search" placeholder="Search everything" autocomplete="off" enterkeyhint="search">
+    <div class="results hidden" id="results"></div>
+  </div>
+
   <section class="win" id="status">
-    <div class="titlebar"><span>Evan's Almanac</span></div>
+    <div class="titlebar">Evan's Almanac</div>
     <div class="body"><p class="note" id="statusMsg">Loading...</p></div>
   </section>
 
-  <section class="win hidden" id="list">
-    <div class="titlebar"><span>Evan's Almanac</span></div>
-    <div class="tiles" id="tiles"></div>
-  </section>
-
-  <section class="win hidden" id="sec">
-    <div class="titlebar"><span id="secTitle"></span></div>
-    <div class="body" id="secBody"></div>
-  </section>
+  <div id="view" class="hidden"></div>
 
   <footer data-peen-footer>powered by PEEN-<em>IS</em></footer>
 </main>
+<button type="button" class="fab hidden" id="fabAll" aria-label="Expand or collapse all">&#8661;</button>
+<button type="button" class="fab hidden" id="fabTop" aria-label="Back to top">&uarr;</button>
 
 <script src="../shared.js"></script>
-<script>
-(() => {
-  'use strict';
-  const $ = (id) => document.getElementById(id);
-  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const show = (el, on) => el.classList.toggle('hidden', !on);
-  const inline = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
-
-  // Body text: numbered lines become a list, "- " lines a bullet list, the rest paragraphs.
-  function renderBody(text) {
-    const out = []; let list = null;
-    const close = () => { if (list) { out.push(`<${list.tag}>${list.items.join('')}</${list.tag}>`); list = null; } };
-    for (const raw of String(text || '').split('\n')) {
-      const line = raw.trim(); if (!line) { close(); continue; }
-      const num = /^\d+\.\s+(.*)$/.exec(line), dot = /^-\s+(.*)$/.exec(line);
-      const m = num || dot, tag = num ? 'ol' : 'ul';
-      if (m) { if (!list || list.tag !== tag) { close(); list = { tag, items: [] }; } list.items.push(`<li>${inline(m[1])}</li>`); }
-      else { close(); out.push(`<p>${inline(line)}</p>`); }
-    }
-    close();
-    return out.join('');
-  }
-
-  let sections = [];
-
-  function renderList() {
-    $('tiles').innerHTML = sections.map((s) => `<a class="tile" href="#${esc(s.id)}">
-      <span class="icon">${esc(s.icon || '')}</span>
-      <span><div class="name">${esc(s.title)}</div><div class="desc">${esc(s.blurb || '')}</div></span>
-      <span class="go" aria-hidden="true">&#9656;</span></a>`).join('');
-  }
-
-  function renderSection(s) {
-    const of = (t) => s.entries.filter((e) => e.type === t);
-    const rules = of('rule'), guides = of('guide'), terms = of('glossary');
-    $('secTitle').textContent = s.title;
-    $('secBody').innerHTML =
-      (s.banner ? `<p class="banner">${esc(s.banner)}</p>` : '') +
-      (s.blurb ? `<p class="blurb">${esc(s.blurb)}</p>` : '') +
-      (rules.length ? `<h3>Rules of thumb</h3><ul class="rules">${rules.map((e) => `<li>${inline(e.title)}</li>`).join('')}</ul>` : '') +
-      (guides.length ? `<h3>Guides</h3>${guides.map((e) => `<div class="guide"><h4>${esc(e.title)}</h4>${renderBody(e.body)}</div>`).join('')}` : '') +
-      (terms.length ? `<h3>Glossary</h3><dl>${terms.map((e) => `<dt>${esc(e.title)}</dt><dd>${inline(e.body)}</dd>`).join('')}</dl>` : '');
-  }
-
-  function route() {
-    const id = decodeURIComponent(location.hash.slice(1));
-    const s = sections.find((x) => x.id === id);
-    show($('status'), false);
-    show($('list'), !s);
-    show($('sec'), !!s);
-    $('back').setAttribute('href', s ? '#' : '../hub/');
-    $('back').firstChild.textContent = s ? '← Almanac' : '← PEEN';
-    if (s) renderSection(s);
-    window.scrollTo(0, 0);
-  }
-
-  const say = (t) => { $('statusMsg').textContent = t; show($('status'), true); show($('list'), false); show($('sec'), false); };
-
-  (async () => {
-    // Signed-in only: anyone else signs in on the hub and comes back here.
-    if (!(await Samdw.online)) return say("Can't connect right now. Try again in a moment.");
-    if (!(await Samdw.session())) return location.replace('../hub/?next=' + encodeURIComponent(location.href));
-    let data = null;
-    try { data = await Samdw.rpc('almanac_get'); }
-    catch (e) { return say(/404/.test(e.message) ? 'Not set up yet.' : "Couldn't load. Try again in a moment."); }
-    if (!data) return say('This page is private.');
-    sections = data.sections || [];
-    renderList();
-    window.addEventListener('hashchange', route);
-    route();
-  })();
-})();
-</script>
+<script src="calc.js"></script>
+<script src="widgets.js"></script>
+<script src="almanac.js"></script>
 </body>
 </html>
