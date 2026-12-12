@@ -339,6 +339,18 @@
   $('loginBtn').addEventListener('click', doLogin);
   $('pin').addEventListener('keydown', (e) => { if (e.key === 'Enter') doLogin(); });
 
+  // No account for that email yet: make one (the sticker then links itself).
+  async function makeAccount(email) {
+    const sb = (await Samdw.config).supabase;
+    const res = await fetch(`${sb.url.replace(/\/$/, '')}/functions/v1/admin-make-account`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', apikey: sb.key, Authorization: 'Bearer ' + sb.key },
+      body: JSON.stringify({ pin, email }),
+    });
+    const r = await res.json().catch(() => ({}));
+    return r.ok ? null : (r.error || "Couldn't create the account.");
+  }
+
   async function create() {
     const name = $('name').value.trim();
     if (!name) return msg('createMsg', 'Enter a name.');
@@ -350,7 +362,10 @@
       if (email) {
         const l = await Samdw.rpc('admin_link_tag', { p_pin: pin, p_tag: r.tag, p_email: email });
         if (l.error) msg('createMsg', `Tag created, but not linked: ${l.error}`);
-        else msg('createMsg', l.pending ? `Reserved for ${email}: links when they sign up.` : `Linked to ${email}.`, true);
+        else if (l.pending) {
+          const err = await makeAccount(email);
+          msg('createMsg', err ? `Tag created, but no account: ${err}` : `Account made and linked to ${email}.`, !err);
+        } else msg('createMsg', `Linked to ${email}.`, true);
         $('newEmail').value = '';
       }
       $('resName').textContent = r.name;
@@ -385,7 +400,10 @@
       const email = li.querySelector('[data-role="acct"]').value.trim();
       if (!email) return alert('Enter an email first.');
       const r = await act('admin_link_tag', { p_email: email });
-      if (r.pending) alert(`${email} has not signed up yet. The sticker is reserved and links itself when they do.`);
+      if (r.pending) {
+        const err = await makeAccount(email);
+        alert(err ? `Couldn't make an account for ${email}: ${err}` : `Account made for ${email} and the sticker is linked.`);
+      }
       return refresh();
     }
     if (btn.dataset.act === 'unlink') {
