@@ -185,8 +185,20 @@
 
   // "powered by PEEN-IS" on every page: any element with data-peen-footer.
   document.addEventListener('DOMContentLoaded', () => {
-    document.querySelectorAll('[data-peen-footer]').forEach((el) => { el.innerHTML = 'powered by PEEN-<em>IS</em>'; });
+    document.querySelectorAll('[data-peen-footer]').forEach((el) => {
+      el.innerHTML = 'powered by PEEN-<em>IS</em><br><button type="button" class="link" data-peen-refresh style="margin-top:6px;font-size:11px">↻ Refresh</button>';
+      el.querySelector('[data-peen-refresh]').addEventListener('click', hardRefresh);
+    });
   });
+
+  // Hard refresh: drop service workers and caches, then reload past the HTTP cache.
+  // Leaves the sign-in (cookies and storage) alone.
+  async function hardRefresh() {
+    try { (await navigator.serviceWorker?.getRegistrations?.() || []).forEach((r) => r.unregister()); } catch { /* ignore */ }
+    try { if (window.caches) await Promise.all((await caches.keys()).map((k) => caches.delete(k))); } catch { /* ignore */ }
+    const u = new URL(location.href); u.searchParams.set('_r', Date.now());
+    location.replace(u.toString());
+  }
 
   // PEEN XP (migration 019): any element with data-peen-xp shows "xp: N"
   // once signed in, and stays empty otherwise. refreshXp() re-reads it
