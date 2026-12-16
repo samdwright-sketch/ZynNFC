@@ -44,6 +44,15 @@
     </div>
   </section>
 
+  <!-- Signed in, but the profile lookup failed (slow or offline): never fall through to setup -->
+  <section class="win hidden" id="retry">
+    <div class="titlebar"><span>Hang on</span></div>
+    <div class="body">
+      <p class="note" style="margin:0 0 12px">Couldn't load your profile. You're still signed in.</p>
+      <button class="primary" id="retryBtn" type="button">Try again</button>
+    </div>
+  </section>
+
   <!-- Signed in, no profile yet (or missing names): set up -->
   <section class="win hidden" id="setup">
     <div class="titlebar"><span id="setupTitle">Make your profile</span></div>
@@ -212,6 +221,7 @@
   function screen(which) {   // 'signin' | 'setup' | 'home'
     show($('signIn'), which === 'signin');
     show($('setup'), which === 'setup');
+    show($('retry'), which === 'retry');
     show($('account'), which === 'home');
     show($('tiles'), which === 'home');
     show($('request'), which === 'home');
@@ -231,7 +241,12 @@
       return screen('signin');
     }
     let r = null;
-    try { r = await Samdw.rpc('my_profile'); } catch { /* offline */ }
+    // One retry, then a retry screen. A failed lookup must never look like "no profile",
+    // or existing accounts land on the new-account icon picker.
+    for (let i = 0; i < 2 && !r; i++) {
+      try { r = await Samdw.rpc('my_profile'); } catch { /* offline or slow */ }
+    }
+    if (!r) return screen('retry');
     taken = new Set((r && r.taken) || []);
     me = r && r.profile;
     isAdmin = !!(r && r.admin);
@@ -255,6 +270,8 @@
     Samdw.refreshXp();
     screen('home');
   }
+
+  $('retryBtn').addEventListener('click', load);
 
   // ---------- Sign in ----------
   $('emailForm').addEventListener('submit', async (e) => {
