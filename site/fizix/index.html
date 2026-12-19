@@ -63,6 +63,8 @@
   #tt { position: fixed; z-index: 30; pointer-events: none; background: #061527; color: var(--ink); border: 1px solid var(--line); border-radius: var(--r);
     padding: 5px 8px; font-size: 11px; white-space: pre; display: none; max-width: 320px; }
   #tt b { color: var(--accent); font-weight: 400; }
+  #partsBtn { position: absolute; left: 6px; top: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); z-index: 2; }
+  #partsBtn .n { position: absolute; right: 1px; top: 0; font-size: 9px; }
   #insp { position: absolute; right: 6px; top: 6px; width: 190px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r);
     padding: 6px 8px; display: none; font-size: 11px; }
   #insp label { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin: 3px 0; color: var(--muted); }
@@ -99,7 +101,7 @@
   <button class="ib" id="clear" data-tip="Clear"></button>
 </div>
 <div class="rail" id="rail"></div>
-<div id="stage"><canvas id="cv"></canvas><div id="insp"></div></div>
+<div id="stage"><canvas id="cv"></canvas><button class="ib" id="partsBtn" data-lb="Parts" data-tip="Parts in this sketch\nTap one to pick it out and look at it."></button><div id="insp"></div></div>
 <div class="foot">
   <button class="ib" id="play" data-tip="Play · Space\nRuns time. Stop puts everything back."></button>
   <span class="readout" id="clock"></span>

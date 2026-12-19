@@ -56,7 +56,7 @@ LINK_TYPES.rod.rigid = true;
 // Tool rail, in groups. Tips are the only words the tools show.
 export const TOOLS = [
   [
-    { id: 'select', key: 'v', tip: 'Select · V\nDrag empty space to box-select, Shift adds.\nRight-click or hold for options.' },
+    { id: 'select', key: 'v', tip: 'Select · V\nDrag empty space to box-select, Shift adds.\nDrag a joint onto another joint, a member, or a wheel or gear to join them.\nDouble-click a joint: welded, hinged, set free, fixed in place, fixed on a pivot.\nRight-click or hold for options.' },
     { id: 'text', tip: 'Text\nTap to write a note (no physics). Tap a note to edit it, drag to move it.\nRight-click a note: size, delete.' },
     { id: 'pan', key: 'h', tip: 'Pan · H\nOr drag with the middle button.' },
     { id: 'erase', key: 'x', tip: 'Erase · X' },
