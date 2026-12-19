@@ -164,7 +164,7 @@ export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic 
   const press = gravity && flat; if (flat) gravity = false;
   const nodes = m.nodes, N = nodes.length, figs = m.figs || {};
   const fx = new Float64Array(N), fy = new Float64Array(N), tq = new Float64Array(N);
-  const frozen = (p) => p.held || (!dynamic && p.prop);
+  const frozen = (p) => p.held || (!dynamic && (p.prop || p.idle)); // idle: loose in edit, nothing holds it up: it waits for Play
 
   // Rim joints ride their wheel.
   for (const p of nodes) {
@@ -378,12 +378,13 @@ export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic 
     const Fn = Math.max(0, Kc * pen - 1.2 * (1 - 0.9 * bo) * Math.sqrt(Kc * mi / scale) * vn);
     const tx = -ny, ty = nx;
     let vt = rvx * tx + rvy * ty, meff = mi;
-    if (p.wheel) { vt -= p.wheel.w * p.r; meff = 1 / (1 / mi + p.r ** 2 / inertiaOf(p)); }
+    const rad = p.r || p.wheel?.R || 0; // a gear has no collision size, but its rim meets the ground
+    if (p.wheel) { vt -= p.wheel.w * rad; meff = 1 / (1 / mi + rad ** 2 / inertiaOf(p)); }
     const slip = (p.roll && !p.wheel) || (p.foot && (walking(p) || figs[p.fig]?.ko)); // knocked-out feet splay
     const Ft = slip || !dt ? 0 : -Math.sign(vt) * Math.min(mu * Fn, Math.abs(vt) * meff / (dt * scale) * 0.5);
     const Fx = Fn * nx + Ft * tx, Fy = Fn * ny + Ft * ty;
     fx[i] += Fx; fy[i] += Fy;
-    if (p.wheel) tq[i] -= p.r * Ft;
+    if (p.wheel) tq[i] -= rad * Ft;
     if (other?.seg) { const [a, b, t] = other.seg; fx[a] -= (1 - t) * Fx; fy[a] -= (1 - t) * Fy; fx[b] -= t * Fx; fy[b] -= t * Fy; }
     else if (other?.node != null) { fx[other.node] -= Fx; fy[other.node] -= Fy; if (nodes[other.node].wheel) tq[other.node] -= nodes[other.node].r * Ft; }
     p.contact = true;
@@ -394,7 +395,8 @@ export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic 
   const isCol = new Uint8Array(N); for (const i of cols) isCol[i] = 1;
   for (let i = 0; i < N; i++) {
     const p = nodes[i]; if (isCol[i] || p.pin || p.on || frozen(p)) continue;
-    if (m.ground != null && !flat && p.y > m.ground) contact(i, 0, -1, p.y - m.ground, null, muOf(nodeMat(p), m.groundMat || 'concrete'));
+    const gr = p.wheel?.R || 0; // gears: the rim, not the centre
+    if (m.ground != null && !flat && p.y + gr > m.ground) contact(i, 0, -1, p.y + gr - m.ground, null, muOf(nodeMat(p), m.groundMat || 'concrete'));
     for (const c of m.curves || []) {
       if ((p.layer || 0) !== (c.layer || 0)) continue;
       const th = c.half ?? 0.3, h = curveNearest(c, p.x, p.y, th);
@@ -510,6 +512,7 @@ export function step(m, dt, { gravity = true, damping = 0.9, scale = 1, dynamic 
     const w = p.wheel, I = inertiaOf(p);
     if (frozen(p)) { w.w = 0; return; }
     let T = tq[i];
+    if (w.lock) { w.w = 0; w.torque = T; return; } // locked in place: it doesn't turn
     if (!dynamic && w.motor) { w.w = 0; w.torque = T; return; } // in edit, a motor holds: T is what it must resist
     if (dynamic && w.motor) { const target = w.motor * (w.rpm ?? 60) * Math.PI / 30, tmax = w.tmax ?? 300; T += Math.max(-tmax, Math.min(tmax, (target - w.w) * Math.min(tmax, 0.5 * I / (dt * scale)))); } // a light wheel: don't overshoot in one step
     if (w.fric && dt) T -= Math.sign(w.w) * Math.min(w.fric, Math.abs(w.w) * I / (dt * scale));

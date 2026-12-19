@@ -13,7 +13,7 @@ import { VIEWS, camAt, drawLattice, drawGyro } from './view3d.js';
 const $ = (id) => document.getElementById(id);
 const cv = $('cv'), ctx = cv.getContext('2d');
 const STORE = 'fizix:v1';
-const GROUND_Y = 40;
+const GROUND_Y = 25;
 const COL = { tension: '#7fd4ff', compress: '#ff8a7a', react: '#9cff8a', push: '#ffd166', ink: '#dcecff', muted: '#7d9cc0', sel: '#ffd166' };
 
 let model = blank(), drawn = [];
@@ -29,7 +29,7 @@ let selCurve = -1; // the curve picked, by index into model.curves
 let sel = new Set(), selLink = -1, drag = null, ropePath = null, bodyPts = null, hover = null, hoverTg = null, clip = null, mods = {};
 const groupPick = TOOLS.map((g) => g[0].id); // the tool each rail flyout shows
 
-function blank() { return { nodes: [], links: [], ground: null, figs: {}, meshes: [], belts: [], racks: [] }; }
+function blank() { return { nodes: [], links: [], ground: GROUND_Y, figs: {}, meshes: [], belts: [], racks: [] }; }
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
 // ---------- Model ----------
@@ -51,7 +51,7 @@ function load(data) {
 }
 function serialize() {
   return {
-    nodes: model.nodes.map(({ vx, vy, rx, ry, contact, held, ang, ...p }, i) => ({ ...p, ...(p.wheel ? { wheel: { ...p.wheel, ang: 0, w: 0, torque: undefined } } : {}), x: +drawn[i][0].toFixed(2), y: +drawn[i][1].toFixed(2) })),
+    nodes: model.nodes.map(({ vx, vy, rx, ry, contact, held, ang, idle, ...p }, i) => ({ ...p, ...(p.wheel ? { wheel: { ...p.wheel, ang: 0, w: 0, torque: undefined } } : {}), x: +drawn[i][0].toFixed(2), y: +drawn[i][1].toFixed(2) })),
     links: model.links.map(({ spans, wraps, ...l }) => ({ ...l, rest: +l.rest.toFixed(2) })), ground: model.ground, groundMat: model.groundMat, view: model.view, table: model.table, figs: model.figs, curves: model.curves, ...(model.notes?.length ? { notes: model.notes } : {}),
     meshes: model.meshes, belts: model.belts, racks: (model.racks || []).map(({ slip, ...g }) => g),
   };
@@ -219,7 +219,7 @@ function resolve(tg) {
 // ---------- Pointer ----------
 const onGyro = (sx, sy) => gyroHit && Math.hypot(sx - gyroHit.x, sy - gyroHit.y) <= gyroHit.r;
 const pos = (e) => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
-let press = null;
+let press = null, lastTap = null; // lastTap: a double-click on a joint cycles how it's held
 const editing = () => !playing;
 
 // Two fingers on the sketch: pinch to zoom, drag to pan. Whatever the first finger started is dropped.
@@ -268,6 +268,8 @@ cv.addEventListener('pointerdown', (e) => {
       renderInspector(); return;
     }
     selCurve = -1;
+    if (i >= 0 && editing() && lastTap && lastTap.i === i && Date.now() - lastTap.t < 380) { lastTap = null; record(); cycleJoint(i); renderInspector(); return; }
+    lastTap = i >= 0 ? { i, t: Date.now() } : null;
     if (i >= 0) {
       if (!sel.has(i)) { if (!e.shiftKey) sel.clear(); family(i).forEach((j) => sel.add(j)); selLink = -1; }
       startMove(sx, sy);
@@ -375,6 +377,78 @@ function makeRack(hub, j) {
   (model.racks ||= []).push({ hub, rack: j, u: [+u[0].toFixed(6), +u[1].toFixed(6)], sig, d0: +((drawn[j][0] - drawn[hub][0]) * u[0] + (drawn[j][1] - drawn[hub][1]) * u[1]).toFixed(4) });
 }
 // A bend spring at joint i, between the first two members that meet there.
+// Drop a lone joint onto something and it joins it: another joint, a member (splits it), a wheel or gear (a crank point).
+function joinDrop(i, sx, sy) {
+  const p = model.nodes[i]; if (!p || p.fig || p.body || p.wheel) return;
+  const tg = target(sx, sy, i);
+  if (tg.kind === 'node' && tg.i !== i && !model.nodes[tg.i].fig) { mergeNode(i, tg.i); const d = tg.i > i ? tg.i - 1 : tg.i; fixRest(d); return showTip2(d, 'Joined'); }
+  if (tg.kind === 'rim' && tg.hub !== i && !model.links.some((l) => l.path.includes(i) && l.path.includes(tg.hub) && l.path.length === 2 && !l.hidden)) {
+    p.on = { hub: tg.hub, rr: tg.rr, phi: tg.phi }; drawn[i] = [tg.x, tg.y]; p.x = tg.x; p.y = tg.y; fixRest(i); reprep(); return showTip2(i, `On the ${model.nodes[tg.hub].wheel.gear ? 'gear' : 'wheel'}`); }
+  if (tg.kind === 'link' && !model.links[tg.k].path.includes(i)) { const j = splitLink(tg.k, tg.s, tg.x, tg.y); mergeNode(i, j); fixRest(j - 1); return showTip2(j - 1, 'Joined'); }
+}
+// How a joint is held, cycled by double-click: welded to its members, hinged, set free (each member its own end),
+// fixed in place (no turning), fixed on a pivot. Steps that make no sense here are skipped.
+const JOINT_MODES = ['weld', 'pivot', 'free', 'pinRigid', 'pinPivot'];
+const JOINT_NAMES = { weld: 'Welded to its members', pivot: 'Hinged to its members', free: 'Set free', pinRigid: 'Fixed in place (rigid)', pinPivot: 'Fixed on a pivot' };
+const membersAt = (i) => model.links.filter((l) => !l.hidden && LINK_TYPES[l.type].rigid && l.path.length === 2 && l.path.includes(i));
+const endsAt = (i) => model.links.filter((l) => !l.hidden && !LINK_TYPES[l.type].torsion && (l.path[0] === i || l.path[l.path.length - 1] === i));
+function jointMode(i) {
+  const p = model.nodes[i];
+  if (p.pin) return p.wheel?.lock || model.links.some((l) => l.lock && l.path[1] === i) ? 'pinRigid' : 'pinPivot';
+  return model.links.some((l) => l.weld && l.path[1] === i) ? 'weld' : 'pivot';
+}
+function cycleJoint(i) {
+  const p = model.nodes[i]; if (p.fig || p.on) return;
+  const ok = { weld: membersAt(i).length >= 2, pivot: true, free: endsAt(i).length >= 2 && !p.wheel, pinRigid: !!p.wheel || membersAt(i).length >= 1, pinPivot: true };
+  let k = JOINT_MODES.indexOf(jointMode(i)), next;
+  do { k = (k + 1) % JOINT_MODES.length; next = JOINT_MODES[k]; } while (!ok[next]);
+  // undo whatever held it before
+  p.pin = p.roller = p.rail = false; if (p.wheel) delete p.wheel.lock;
+  const anchors = model.links.filter((l) => l.lock && l.path[1] === i).map((l) => l.path[0]);
+  model.links = model.links.filter((l) => !((l.weld || l.lock) && l.path[1] === i));
+  if (anchors.length) { removeExact(new Set(anchors)); i -= anchors.filter((j) => j < i).length; }
+  const q = model.nodes[i];
+  if (next === 'weld') weld(i);
+  if (next === 'free') endsAt(i).slice(1).forEach((l) => { const j = addNode(drawn[i][0], drawn[i][1]); if (l.path[0] === i) l.path[0] = j; else l.path[l.path.length - 1] = j; });
+  if (next === 'pinRigid' || next === 'pinPivot') q.pin = true;
+  if (next === 'pinRigid') {
+    if (q.wheel) q.wheel.lock = true;
+    for (const l of membersAt(i)) { const o = l.path[0] === i ? l.path[1] : l.path[0], d = drawn[i], u = drawn[o], L = Math.hypot(u[0] - d[0], u[1] - d[1]) || 1;
+      const g = addNode(d[0] - (u[0] - d[0]) / L, d[1] - (u[1] - d[1]) / L, { pin: true, hide: true }); addLink('flex', [g, i, o], { kt: 5000, hidden: true, lock: true }); }
+  }
+  reprep(); sel.clear(); sel.add(i); showTip2(i, next === 'pivot' && !membersAt(i).length ? 'Free' : JOINT_NAMES[next]);
+}
+const fixRest = (j) => model.links.forEach((l) => { if (l.path.includes(j) && !LINK_TYPES[l.type].torsion && l.type !== 'rope') l.rest = restOf(l); });
+// ---------- Parts list ----------
+// Everything in the sketch, one line each (members by kind). Picking one selects it and brings it into view.
+function partItems() {
+  const N = model.nodes, out = [], pick = (idx, note) => () => { sel.clear(); selLink = -1; selCurve = -1; idx.forEach((j) => family(j).forEach((q) => sel.add(q)));
+    const xs = [...sel].map((j) => N[j].x), ys = [...sel].map((j) => N[j].y); if (xs.length) { view.x = (Math.min(...xs) + Math.max(...xs)) / 2; view.y = (Math.min(...ys) + Math.max(...ys)) / 2; } };
+  const figs = Object.keys(model.figs || {});
+  if (figs.length) out.push({ hd: 'People' }, ...figs.map((f) => ({ ic: 'person', t: `SAM ×${model.figs[f].size || 1}${model.figs[f].walk ? ' (walking)' : ''}`, fn: pick(N.map((p, i) => p.fig === f ? i : -1).filter((i) => i >= 0)) })));
+  const wheels = N.map((p, i) => [p, i]).filter(([p]) => p.wheel && !p.wheel.cam);
+  if (wheels.length) out.push({ hd: 'Wheels and gears' }, ...wheels.map(([p, i]) => ({ ic: p.wheel.gear ? 'gear' : 'wheel',
+    t: `${p.wheel.gear ? 'Gear' : 'Wheel'} r ${p.wheel.R} cm${p.wheel.motor ? ` · motor ${+(p.wheel.rpm ?? 60).toFixed(0)} rpm` : ''}${p.pin ? ' · axle' : ''}${p.wheel.lock ? ' · locked' : ''}`, fn: pick([i]) })));
+  const bodies = [...new Set(N.filter((p) => p.body && !p.on).map((p) => p.body))];
+  if (bodies.length) out.push({ hd: 'Solids' }, ...bodies.map((b) => { const vs = bodyNodes(b), kg = vs.reduce((s, [p]) => s + (p.kg || 0), 0), mat = vs[0][0].mat || 'pla';
+    return { ic: 'body', t: `Solid · ${vs.filter(([p]) => !p.core).length} corners · ${matLabel(mat)} · ${(kg * 1000).toPrecision(3)} g`, fn: pick(vs.map(([, i]) => i)) }; }));
+  const kinds = {}; model.links.forEach((l) => { if (l.hidden || l.body || l.bone || l.leaf) return; (kinds[l.type] ||= new Set()); l.path.forEach((j) => kinds[l.type].add(j)); kinds[l.type].n = (kinds[l.type].n || 0) + 1; });
+  const leaves = [...new Set(N.filter((p) => p.leaf).map((p) => p.leaf))];
+  if (Object.keys(kinds).length || leaves.length) out.push({ hd: 'Members' }, ...Object.entries(kinds).map(([t, js]) => ({ ic: t, t: `${(TOOLS.flat().find((x) => x.id === t)?.tip || t).split('\n')[0].split(' · ')[0]} ×${js.n}`, fn: pick([...js]) })),
+    ...leaves.map((f) => ({ ic: 'leaf', t: 'Flat spring', fn: pick(N.map((p, i) => p.leaf === f ? i : -1).filter((i) => i >= 0)) })));
+  const loose = N.map((p, i) => [p, i]).filter(([p]) => !p.fig && !p.body && !p.leaf && !p.hide && (p.mass || p.magnet || p.force || p.pin || p.roller || p.rail || p.bear));
+  if (loose.length) out.push({ hd: 'Joints' }, ...loose.map(([p, i]) => ({ ic: p.magnet ? 'magnet' : p.mass ? 'weight' : p.force ? 'force' : p.bear ? 'motor' : p.pin ? 'pin' : p.roller ? 'roller' : 'rail',
+    t: [p.mass ? `${p.mass} kg weight` : '', p.magnet ? `magnet ${p.magnet > 0 ? 'N' : 'S'}` : '', p.force ? `push ${Math.hypot(...p.force).toFixed(1)} N` : '', p.bear ? 'bearing' : '', p.pin ? 'pivot' : p.roller ? 'roller' : p.rail ? 'rail' : ''].filter(Boolean).join(' · '), fn: pick([i]) })));
+  if (model.curves?.length) out.push({ hd: 'Curves' }, ...model.curves.map((c, k) => ({ ic: 'flex', t: CURVES[c.kind].label, fn: () => { sel.clear(); selCurve = k; const [x0, y0, x1, y1] = curveGeom(c).box; view.x = (x0 + x1) / 2; view.y = (y0 + y1) / 2; } })));
+  if (model.notes?.length) out.push({ hd: 'Notes' }, ...model.notes.map((n) => ({ ic: 'text', t: n.t.length > 28 ? n.t.slice(0, 27) + '…' : n.t, fn: () => { view.x = n.x; view.y = n.y; } })));
+  if (!out.length) out.push({ hd: 'Nothing here yet: pick a tool on the left and draw' });
+  out.view = true; // picking only selects: nothing to undo
+  if (out.length > 22) out.cols = innerWidth > 640 ? 2 : 1;
+  return out;
+}
+$('partsBtn').onclick = (e) => { e.stopPropagation(); const r = $('partsBtn').getBoundingClientRect(); showItems(partItems(), r.left, r.bottom + 4); };
+let tip2 = null; // a short note by a joint after a change
+function showTip2(i, text) { tip2 = { i, text, t: performance.now() }; }
 // Weld: every pair of members meeting here holds its angle, so an L or a T is one stiff piece.
 function weld(i) {
   const ends = model.links.filter((l) => !l.hidden && LINK_TYPES[l.type].rigid && l.path.length === 2 && l.path.includes(i)).map((l) => l.path[0] === i ? l.path[1] : l.path[0]);
@@ -414,8 +488,8 @@ function makeWheel(i, R, gear) {
   });
 }
 function startMove(sx, sy) {
-  if (editing()) { record(); unload(); }
-  drag = { kind: 'move', sx, sy, orig: new Map([...sel].map((i) => [i, [...drawn[i]]])), anchor: [...sel][0] };
+  const pre = editing() ? state() : null; if (editing()) unload(); // pre: saved for undo once it really moves
+  drag = { kind: 'move', pre, sx, sy, orig: new Map([...sel].map((i) => [i, [...drawn[i]]])), anchor: [...sel][0] };
   if (playing) sel.forEach((i) => { model.nodes[i].held = true; });
 }
 function finishRope() { if (ropePath && ropePath.length > 1) addLink(tool === 'band' ? 'band' : 'rope', ropePath, tool === 'band' ? { size: '16', loops: 1 } : {}); ropePath = null; }
@@ -441,6 +515,7 @@ cv.addEventListener('pointermove', (e) => {
     let dx = (sx - drag.sx) / view.s * mir(), dy = (sy - drag.sy) / view.s;
     if (snapOn && !e.altKey && editing()) { const o = drag.orig.get(drag.anchor); dx = Math.round(o[0] + dx) - o[0]; dy = Math.round(o[1] + dy) - o[1]; }
     drag.delta = [dx, dy];
+    if (drag.pre && (dx || dy)) { past.push(drag.pre); if (past.length > 80) past.shift(); future.length = 0; drag.pre = null; }
     if (editing()) {
       for (const [i, o] of drag.orig) { drawn[i] = [o[0] + dx, o[1] + dy]; }
       for (const i of drag.orig.keys()) { const p = model.nodes[i]; if (p.on && !drag.orig.has(p.on.hub)) { const h = drawn[p.on.hub], d = drawn[i]; p.on.rr = Math.max(0.5, Math.hypot(d[0] - h[0], d[1] - h[1])); p.on.phi = Math.atan2(d[1] - h[1], d[0] - h[0]); } }
@@ -483,6 +558,7 @@ cv.addEventListener('pointerup', (e) => {
     model.nodes.forEach((p, i) => { if (p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1) family(i).forEach((j) => sel.add(j)); });
     renderInspector();
   } else if (drag?.kind === 'move' && playing) sel.forEach((i) => { model.nodes[i].held = false; });
+  else if (drag?.kind === 'move' && drag.delta && drag.orig.size === 1) joinDrop([...drag.orig.keys()][0], sx, sy);
   drag = null;
 });
 cv.addEventListener('contextmenu', (e) => { e.preventDefault(); const [sx, sy] = pos(e); openMenu(e.clientX, e.clientY, sx, sy); });
@@ -557,7 +633,8 @@ function nodeItems(i) {
     const w = p.wheel;
     items.push({ hd: w.cam ? 'Cam' : w.gear ? 'Gear' : 'Wheel' },
       { ic: 'motor', t: 'Motor clockwise', fn: () => { w.motor = 1; }, on: w.motor === 1 }, { ic: 'motor', t: 'Motor anticlockwise', fn: () => { w.motor = -1; }, on: w.motor === -1 },
-      ...(w.motor ? [{ ic: 'motor', t: 'Motor off', fn: () => { w.motor = 0; } }, { ic: 'motor', t: 'Faster', fn: () => { w.rpm = (w.rpm ?? 60) * 1.5; } }, { ic: 'motor', t: 'Slower', fn: () => { w.rpm = (w.rpm ?? 60) / 1.5; } }] : []),
+      ...(w.motor ? [{ ic: 'motor', t: 'Motor off', fn: () => { w.motor = 0; } }, { ic: 'motor', t: `Speed ${+(w.rpm ?? 60).toFixed(1)} rpm…`, fn: async () => { const v = await ask('Motor speed (rpm)', w.rpm ?? 60); if (v !== null && +v > 0) w.rpm = +v; } },
+        { ic: 'motor', t: `Torque ${w.tmax ?? 300} N·cm max…`, fn: async () => { const v = await ask('Most the motor can push (N·cm)', w.tmax ?? 300); if (v !== null && +v > 0) w.tmax = +v; } }] : []),
       { ic: 'wheel', t: w.fric ? 'Free bearing' : 'Stiff bearing', fn: () => { if (w.fric) delete w.fric; else w.fric = 20; } },
       { ic: 'ratchet', t: 'Ratchet: clockwise only', on: w.ratchet === 1, fn: () => { w.ratchet = w.ratchet === 1 ? 0 : 1; } },
       { ic: 'ratchet', t: 'Ratchet: anticlockwise only', on: w.ratchet === -1, fn: () => { w.ratchet = w.ratchet === -1 ? 0 : -1; } },
@@ -725,7 +802,7 @@ function showItems(items, cx, cy) {
   el.onclick = async (e) => {
     const d = e.target.closest('[data-n]'); if (!d) return; hideMenus();
     const it = items[+d.dataset.n], picker = it.ic === 'material'; // opening a list changes nothing yet
-    if (editing() && !picker) record();
+    if (editing() && !picker && !items.view) record();
     const next = await it.fn(items.ctx);
     if (Array.isArray(next)) return showItems(next, cx, cy);
     renderInspector();
@@ -1196,6 +1273,8 @@ function draw() {
 
   // gestures
   if (beltFrom >= 0 && model.nodes[beltFrom]) { const p = model.nodes[beltFrom], [x, y] = toS(p.x, p.y); ctx.strokeStyle = COL.sel; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.arc(x, y, p.wheel.R * view.s + 4, 0, 7); ctx.stroke(); ctx.setLineDash([]); }
+  if (tip2?.i < 0) { if (performance.now() - tip2.t > 4000) tip2 = null; else label(cv.clientWidth / 2, 20, tip2.text, COL.compress); }
+  else if (tip2) { const p = model.nodes[tip2.i]; if (!p || performance.now() - tip2.t > 1600) tip2 = null; else { const [x, y] = toS(p.x, p.y); label(x, y - 18, tip2.text, COL.sel); } }
   if (drag?.kind === 'shape' && drag.cur) { const [x1, y1] = toW(...drag.cur), pts = shapeIn(shapeKind, ...drag.from, x1, y1);
     ctx.strokeStyle = LINK_TYPES.hull.color; ctx.lineWidth = 1.5; ctx.setLineDash([4, 4]); ctx.beginPath(); pts.forEach((q, k) => { const [x, y] = toS(...q); k ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }); ctx.closePath(); ctx.stroke(); ctx.setLineDash([]);
     label(...drag.cur.map((v, i) => v + (i ? 14 : 0)), `${SHAPE_KINDS[shapeKind].label} ${Math.abs(x1 - drag.from[0]).toFixed(0)}×${Math.abs(y1 - drag.from[1]).toFixed(0)} cm`, COL.muted); }
@@ -1290,6 +1369,19 @@ function drawTraces() {
     label(Math.max(tw / 2 + 4, Math.min(cv.clientWidth - tw / 2 - 4, ex)), ey - 12, txt, '#ffd166');
   }
 }
+// In edit, only what is held up (pinned, on a rail or roller, or joined to something that is) settles under its load.
+// Anything loose would just fall away from where it was drawn, so it waits for Play like the anvil.
+function markIdle() {
+  const N = model.nodes.length, up = new Uint8Array(N), adj = Array.from({ length: N }, () => []);
+  const join = (a, b) => { if (a >= 0 && b >= 0 && a < N && b < N) { adj[a].push(b); adj[b].push(a); } };
+  for (const l of model.links) for (let k = 1; k < l.path.length; k++) join(l.path[k - 1], l.path[k]);
+  model.nodes.forEach((p, i) => { if (p.on) join(i, p.on.hub); if (p.bear) { join(i, p.bear.rot); if (p.bear.sta != null) join(i, p.bear.sta); } });
+  for (const g of [...(model.meshes || []), ...(model.belts || [])]) join(g.a, g.b);
+  for (const g of model.racks || []) join(g.hub, g.rack);
+  const stack = []; model.nodes.forEach((p, i) => { if (p.pin || p.roller || p.rail) { up[i] = 1; stack.push(i); } });
+  while (stack.length) { const i = stack.pop(); for (const j of adj[i]) if (!up[j]) { up[j] = 1; stack.push(j); } }
+  model.nodes.forEach((p, i) => { if (up[i]) delete p.idle; else p.idle = true; });
+}
 function frame(now) {
   const wall = Math.min(1 / 30, (now - last) / 1000); last = now;
   rate += (speed - rate) * Math.min(1, wall * 6); if (Math.abs(rate - speed) < speed * 0.01) rate = speed; // ease between speeds
@@ -1299,9 +1391,13 @@ function frame(now) {
     if (playing) {
       const dt = stableDt(model, 100); let simT = 0;
       while (simT < real && performance.now() - t0 < 12) { step(model, dt, { gravity, damping: 1, scale: 100, dynamic: true, air, flat: isFlat() }); hold(); simT += dt; }
+      if (model.nodes.some((q) => !Number.isFinite(q.x + q.y) || Math.abs(q.x) + Math.abs(q.y) > 1e5)) { // blew up: stop rather than hang on nonsense numbers
+        togglePlay(); showTip2(-1, 'Stopped: something moved impossibly fast. Try stiffer joints, less force or a lighter part.'); }
     } else {
       const dt = stableDt(model, 1);
+      markIdle();
       for (let i = 0; i < 4000 && performance.now() - t0 < 8; i++) { step(model, dt, { gravity, damping: 0.9, flat: isFlat() }); hold(); }
+      if (model.nodes.some((q) => !Number.isFinite(q.x + q.y))) model.nodes.forEach((q, i) => { q.x = drawn[i][0]; q.y = drawn[i][1]; q.vx = q.vy = 0; if (q.wheel) q.wheel.w = 0; }); // settling went wrong: back to the drawing
     }
   }
   if (playing) for (const [i, t] of traces) {
@@ -1354,7 +1450,7 @@ function openLib() {
   const r = $('libBtn').getBoundingClientRect(); showPop(el, r.right - 280, r.bottom + 4);
 }
 
-const icons = { fire: 'fire', air: 'air', undoBtn: 'undo', redoBtn: 'redo', libBtn: 'library', save: 'save', open: 'open', copyJson: 'copy', pasteJson: 'paste', clear: 'clear', grav: 'gravity', forces: 'forces', snap: 'snap', groundBtn: 'ground', unload: 'unload', fit: 'fit' };
+const icons = { partsBtn: 'library', fire: 'fire', air: 'air', undoBtn: 'undo', redoBtn: 'redo', libBtn: 'library', save: 'save', open: 'open', copyJson: 'copy', pasteJson: 'paste', clear: 'clear', grav: 'gravity', forces: 'forces', snap: 'snap', groundBtn: 'ground', unload: 'unload', fit: 'fit' };
 for (const [id, ic] of Object.entries(icons)) $(id).innerHTML = icon(ic);
 addLabels(document);
 $('libBtn').onclick = (e) => { e.stopPropagation(); $('lib').style.display === 'block' ? hideMenus() : openLib(); };
@@ -1388,3 +1484,6 @@ resize(); renderRail(); syncChrome();
 load(blank()); // everyone starts on a clean sheet; Open brings back their saved drawing
 fit();
 requestAnimationFrame(frame);
+
+// For tests and the console: the live sketch.
+globalThis.fizix = { get model() { return model; }, get drawn() { return drawn; }, get past() { return past.length; }, toS: (x, y) => toS(x, y) };
